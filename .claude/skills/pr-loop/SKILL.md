@@ -23,10 +23,11 @@ approval-gate hook asks) and merges the PR; this loop never merges.
    description when what changed or how it was measured changed. Then go back to step 1.
 5. **Stop and ask the user** when a finding needs their decision (scope, design, cost), when the
    same finding comes back after a fix, or after 3 rounds without converging.
-6. **Done** when every check on the head SHA passed and the latest review has no finding left to fix
-   (only ones answered on the PR). Tell the user here, in one message: "PR #<n> is ready to merge",
-   the rounds taken, what was fixed, what was answered instead of fixed, and the check results. Record
-   the PR state in `PROJECT_CONTEXT.md`.
+6. **Report** when every check on the head SHA passed and the latest review has no finding left to fix
+   (only ones answered on the PR). Review findings never block a merge (`REVIEW.md`); this bar is the
+   loop's own, so it hands over a clean PR. Tell the user here, in one message: `PR #<n> is ready for
+   your review and merge`, the rounds taken, what was fixed, what was answered instead of fixed, and
+   the check results. The merge decision is theirs. Record the PR state in `PROJECT_CONTEXT.md`.
 
 Notes: a PR that changes `.github/workflows/claude-review.yml` gets no review (the action must match
 `main`) and still shows pass; tell the user the review is missing. The `evals` check can take several
