@@ -74,6 +74,22 @@ def test_secret_overlays_keys_once(monkeypatch: pytest.MonkeyPatch, secrets: lis
     assert secrets[0].calls == ["app/secret"]  # read once per process
 
 
+def test_secret_set_after_first_read_is_picked_up(
+    monkeypatch: pytest.MonkeyPatch, secrets: list[FakeSecrets]
+) -> None:
+    # First deploy, 2026-11-29: the startup check read the secret while it held only the stack's
+    # placeholder; the empty result stayed cached and every request answered 503 after the key was set.
+    fake = FakeSecrets('{"placeholder": "x"}')
+    secrets.append(fake)
+    monkeypatch.setenv("APP_SECRET_ID", "app/secret")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    assert get_settings().openrouter_api_key is None
+    fake.secret = '{"OPENROUTER_API_KEY": "sk-secret"}'
+    assert get_settings().openrouter_api_key == "sk-secret"
+    assert get_settings().openrouter_api_key == "sk-secret"
+    assert fake.calls == ["app/secret", "app/secret"]  # a complete secret is still read once
+
+
 def test_no_secret_id_means_no_secrets_call(
     monkeypatch: pytest.MonkeyPatch, secrets: list[FakeSecrets]
 ) -> None:

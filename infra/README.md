@@ -4,10 +4,10 @@ One CDK stack (`research_stack.py`, Python) in the `folio-sandbox` profile's acc
 
 - an AgentCore Runtime (platform V2, public network, HTTP, IAM/SigV4 callers only) running the same
   image as local Compose;
-- Aurora PostgreSQL 18.6 Serverless v2 (0–4 ACU, pauses after 5 minutes idle) with the RDS Data API,
+- Aurora PostgreSQL 18.6 Serverless v2 (0–2 ACU, pauses after 5 minutes idle) with the RDS Data API,
   in a VPC with two isolated subnets and no NAT or internet gateway;
-- the app secret (`company-research-engine/app`), the runtime's execution role and a log group kept
-  30 days.
+- the app secret (`company-research-engine/app`) and the runtime's execution role. The runtime's log
+  group is created by AgentCore; `make deploy` keeps it 30 days.
 
 The CDK CLI version is pinned in `package.json` / `package-lock.json` and runs on Node 24. The Python
 packages (`aws-cdk-lib`, `constructs`) are in the `infra` dependency group. `tests/test_infra.py`
@@ -38,7 +38,10 @@ Each of these changes the AWS account; run them only when you mean to.
    which role and account you got.
 2. Once per account: `make bootstrap`.
 3. `OWNER=<your name> make deploy`. The outputs (runtime ARN, cluster ARN, secret ARNs) go to
-   `infra/cdk-outputs.json`, which is git-ignored.
+   `infra/cdk-outputs.json`, which is git-ignored. `make bootstrap` needs `OWNER` too (it synthesises
+   the app). CDK asks you to confirm IAM and security-group changes; without a terminal it stops, so
+   after reviewing them pass `CDK_ARGS="--require-approval never"`. After the stack is up, deploy sets
+   30-day retention on the runtime's log group.
 4. Set the app secret. Write the JSON to a file outside the repo, then:
 
    ```sh
@@ -47,7 +50,10 @@ Each of these changes the AWS account; run them only when you mean to.
    ```
 
    The JSON has two keys: `{"OPENROUTER_API_KEY": "...", "SUPABASE_DATABASE_URL": "postgresql://..."}`.
-   A runtime session started before this keeps the old value; new sessions read it at start.
+   You can also set it in the console (Secrets Manager → Retrieve secret value → Edit; remove the
+   `placeholder` key). Until `OPENROUTER_API_KEY` is in the secret, the app reads it again on every
+   request; once it is, each process keeps the value, so a later change (such as a new key) needs a
+   redeploy.
 5. Copy the data: `make db-copy` (local Postgres must hold the embedded chunks: `make db-up`). Then
    `make golden-check-aurora` should report `problems=0`.
 6. Ask one question: `make invoke` (or `TICKER=AMD Q="..." make invoke`).
@@ -59,11 +65,14 @@ day paused); the app retries for up to 60 s, then answers 503.
 ## Teardown
 
 `make destroy` deletes the stack: the runtime, the Aurora cluster **without a final snapshot** (the
-data is rebuilt with `make fetch ingest chunk embed db-copy`), the VPC, the execution role and the
-log group. These stay:
+data is rebuilt with `make fetch ingest chunk embed db-copy`), the VPC and the execution role. Then
+`make destroy-logs` deletes the runtime's log group: AgentCore creates it itself while the runtime is
+being created, so the stack cannot own it, and `make deploy` sets its 30-day retention instead.
+`destroy-logs` finds the group through `infra/cdk-outputs.json`; without that file (a fresh clone), delete
+`/aws/bedrock-agentcore/runtimes/<runtime id>-DEFAULT` with the command in the last row below. These stay:
 
 | What | Why | How to remove |
 | --- | --- | --- |
 | App secret and the cluster's credential secret | Secrets Manager keeps a deleted secret for its recovery window (7–30 days), and it can't be recreated with the same name meanwhile | `aws secretsmanager delete-secret --secret-id <arn> --force-delete-without-recovery --profile folio-sandbox --region eu-central-1` |
 | CDK bootstrap stack `CDKToolkit`, its S3 bucket and ECR repository (holds the pushed images) | Shared by every CDK app in the account | Empty the bucket and the repository, then `aws cloudformation delete-stack --stack-name CDKToolkit --profile folio-sandbox --region eu-central-1` |
-| Log groups the service created outside the stack (if any) | Created by AgentCore on first write | `aws logs delete-log-group --log-group-name <name> --profile folio-sandbox --region eu-central-1` |
+| Other log groups the service created outside the stack (if any) | Created by AgentCore on first write | `aws logs delete-log-group --log-group-name <name> --profile folio-sandbox --region eu-central-1` |

@@ -63,6 +63,7 @@ branch = true
 python_version = "3.14"
 files = ["src", "tests", "tests_db", "maintain", "infra"]
 mypy_path = "maintain:infra"
+exclude = ["infra/cdk\\.out/"]  # CDK build output: a copy of src/ inside the image asset
 strict = true
 plugins = ["pydantic.mypy"]
 

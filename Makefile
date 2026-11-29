@@ -3,7 +3,7 @@
 PROFILE ?= folio-sandbox
 
 .PHONY: help sso-login sso-whoami install hooks test cov lint fmt typecheck check evals tests-unlock db-up db-down fetch m0-report pages golden-check ingest test-db chunk embed eval-retrieval eval-v0 serve up \
-	synth bootstrap deploy destroy invoke db-copy outputs golden-check-aurora
+	synth bootstrap deploy log-retention destroy destroy-logs invoke db-copy outputs golden-check-aurora
 
 help:  ## List the targets
 	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-12s %s\n", $$1, $$2}'
@@ -100,11 +100,22 @@ synth:  ## Synthesise the AgentCore stack locally (no AWS changes; OWNER=<name>)
 bootstrap:  ## One-time CDK bootstrap of the folio-sandbox account in eu-central-1 (creates AWS resources)
 	$(CDK) bootstrap
 
-deploy:  ## Deploy the AgentCore stack (creates AWS resources that cost money; OWNER=<name>)
-	$(CDK) deploy --outputs-file cdk-outputs.json
+deploy:  ## Deploy the AgentCore stack (creates AWS resources that cost money; OWNER=<name>, CDK_ARGS=...)
+	$(CDK) deploy --outputs-file cdk-outputs.json $(CDK_ARGS)
+	$(MAKE) --no-print-directory log-retention
+
+# AgentCore creates the runtime's log group itself, so the stack cannot own it (infra/README.md).
+LOG_GROUP = /aws/bedrock-agentcore/runtimes/$(lastword $(subst /, ,$(call output,RuntimeArn)))-DEFAULT
+
+log-retention:  ## Keep the deployed runtime's logs 30 days (run by deploy)
+	-@$(AWS_ENV) aws logs create-log-group --log-group-name "$(LOG_GROUP)" 2>/dev/null
+	$(AWS_ENV) aws logs put-retention-policy --log-group-name "$(LOG_GROUP)" --retention-in-days 30
 
 destroy:  ## Delete the AgentCore stack and its database (asks to confirm; see infra/README.md)
 	$(CDK) destroy
+
+destroy-logs:  ## After destroy: delete the runtime's log group (AgentCore created it outside the stack)
+	$(AWS_ENV) aws logs delete-log-group --log-group-name "$(LOG_GROUP)"
 
 outputs:  ## Show the deployed stack's outputs (runtime and cluster ARNs)
 	@cat $(OUTPUTS)
