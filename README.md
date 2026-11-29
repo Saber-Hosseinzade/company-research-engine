@@ -39,11 +39,16 @@ with reload. Local Postgres is PostgreSQL 18 with pgvector.
 
 The model is configuration: `MODEL_ID` in `.env.local` (v0 builds only `MODEL_PROVIDER=openrouter`).
 
-## Deploy to AgentCore Runtime (in progress)
+## Deploy to AgentCore Runtime
 
 `infra/` holds a CDK stack that runs the same image on Amazon Bedrock AgentCore Runtime, with the
-filings in Aurora PostgreSQL Serverless v2 reached through the RDS Data API. It has not been deployed
-yet. Steps and teardown: [infra/README.md](infra/README.md).
+filings in Aurora PostgreSQL Serverless v2 (0–2 ACU) reached through the RDS Data API. Steps and
+teardown: [infra/README.md](infra/README.md).
+
+Measured on the deployed agent (2026-11-29, Haiku 5.5 through OpenRouter, one run on the 50 golden
+items): citation validity 1.000, not-found 1.000, no advice, recall@10 0.863, acceptance 0.800 (target
+0.85, missed; two local runs gave 0.900 and 0.850), $0.09 for the run. One question with Aurora
+already running took 13–14 s end to end and cost $0.0014.
 
 ## Development
 

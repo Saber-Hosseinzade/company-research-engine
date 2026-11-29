@@ -178,3 +178,11 @@ is built and tested now; R12–R17 deploy, R10 and R19 measurements wait for it.
   `make deploy` takes `CDK_ARGS` (e.g. `--require-approval never`, since CDK cannot ask without a terminal).
 - **Aurora maximum 2 ACU, not 4 (user decision, 2026-11-29).** Lowered before the first data copy to cap
   compute cost; R12's other settings (0 ACU minimum, auto-pause, Data API) are unchanged.
+- **Remote eval below the acceptance target, accepted (user decision, 2026-11-29).** One run of
+  `make eval-v0 --runtime-arn` on the deployed agent: acceptance 0.800 (R19 target 0.85), not-found 1.000,
+  citation validity 1.000, recall@10 0.863, advice 0, 0 errors. 6 misses cite valid but unexpected pages,
+  2 are `not_found` on change questions. Treated as model variance (local runs 0.900 / 0.850); answer
+  quality on change and comparison questions is a follow-up, not part of this step.
+- **App secret read until complete (deploy fix, 2026-11-29).** The secret was cached on first read; the
+  startup Supabase check read it before the key was set, so every request answered 503. Only a secret
+  containing `OPENROUTER_API_KEY` is cached now (test first: `tests/test_config.py`).
