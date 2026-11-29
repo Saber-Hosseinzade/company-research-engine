@@ -13,7 +13,6 @@ from aws_cdk import aws_bedrockagentcore as agentcore
 from aws_cdk import aws_ec2 as ec2
 from aws_cdk import aws_ecr_assets as ecr_assets
 from aws_cdk import aws_iam as iam
-from aws_cdk import aws_logs as logs
 from aws_cdk import aws_rds as rds
 from aws_cdk import aws_secretsmanager as secretsmanager
 from constructs import Construct
@@ -22,7 +21,6 @@ REPO = Path(__file__).resolve().parents[1]  # the Dockerfile's build context
 PROJECT = "company-research-engine"
 RUNTIME_NAME = "company_research_engine"
 DB_NAME = "app"
-LOG_PREFIX = "/aws/bedrock-agentcore/runtimes/"  # where AgentCore writes runtime logs
 
 
 class ResearchStack(Stack):  # type: ignore[misc]  # aws_cdk is not analysed (pyproject)
@@ -145,14 +143,9 @@ class ResearchStack(Stack):  # type: ignore[misc]  # aws_cdk is not analysed (py
                 "EMBEDDING_MODEL_ID": embedding_model_id,
             },
         )
-        # Created by the stack (not on first write by the service) so it has a retention and is destroyed.
-        logs.LogGroup(
-            self,
-            "RuntimeLogs",
-            log_group_name=f"{LOG_PREFIX}{runtime.agent_runtime_id}-DEFAULT",
-            retention=logs.RetentionDays.ONE_MONTH,
-            removal_policy=RemovalPolicy.DESTROY,
-        )
+        # The runtime's log group `<runtime id>-DEFAULT` is created by AgentCore while the runtime is still
+        # creating, so the stack cannot own it (AlreadyExists). `make deploy` sets its 30-day retention and
+        # `make destroy-logs` removes it.
 
         CfnOutput(self, "RuntimeArn", value=runtime.agent_runtime_arn)
         CfnOutput(self, "ClusterArn", value=cluster.cluster_arn)

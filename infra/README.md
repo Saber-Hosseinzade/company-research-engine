@@ -6,8 +6,8 @@ One CDK stack (`research_stack.py`, Python) in the `folio-sandbox` profile's acc
   image as local Compose;
 - Aurora PostgreSQL 18.6 Serverless v2 (0–4 ACU, pauses after 5 minutes idle) with the RDS Data API,
   in a VPC with two isolated subnets and no NAT or internet gateway;
-- the app secret (`company-research-engine/app`), the runtime's execution role and a log group kept
-  30 days.
+- the app secret (`company-research-engine/app`) and the runtime's execution role. The runtime's log
+  group is created by AgentCore; `make deploy` keeps it 30 days.
 
 The CDK CLI version is pinned in `package.json` / `package-lock.json` and runs on Node 24. The Python
 packages (`aws-cdk-lib`, `constructs`) are in the `infra` dependency group. `tests/test_infra.py`
@@ -38,7 +38,10 @@ Each of these changes the AWS account; run them only when you mean to.
    which role and account you got.
 2. Once per account: `make bootstrap`.
 3. `OWNER=<your name> make deploy`. The outputs (runtime ARN, cluster ARN, secret ARNs) go to
-   `infra/cdk-outputs.json`, which is git-ignored.
+   `infra/cdk-outputs.json`, which is git-ignored. `make bootstrap` needs `OWNER` too (it synthesises
+   the app). CDK asks you to confirm IAM and security-group changes; without a terminal it stops, so
+   after reviewing them pass `CDK_ARGS="--require-approval never"`. After the stack is up, deploy sets
+   30-day retention on the runtime's log group.
 4. Set the app secret. Write the JSON to a file outside the repo, then:
 
    ```sh
@@ -59,11 +62,12 @@ day paused); the app retries for up to 60 s, then answers 503.
 ## Teardown
 
 `make destroy` deletes the stack: the runtime, the Aurora cluster **without a final snapshot** (the
-data is rebuilt with `make fetch ingest chunk embed db-copy`), the VPC, the execution role and the
-log group. These stay:
+data is rebuilt with `make fetch ingest chunk embed db-copy`), the VPC and the execution role. Then
+`make destroy-logs` deletes the runtime's log group: AgentCore creates it itself while the runtime is
+being created, so the stack cannot own it, and `make deploy` sets its 30-day retention instead. These stay:
 
 | What | Why | How to remove |
 | --- | --- | --- |
 | App secret and the cluster's credential secret | Secrets Manager keeps a deleted secret for its recovery window (7–30 days), and it can't be recreated with the same name meanwhile | `aws secretsmanager delete-secret --secret-id <arn> --force-delete-without-recovery --profile folio-sandbox --region eu-central-1` |
 | CDK bootstrap stack `CDKToolkit`, its S3 bucket and ECR repository (holds the pushed images) | Shared by every CDK app in the account | Empty the bucket and the repository, then `aws cloudformation delete-stack --stack-name CDKToolkit --profile folio-sandbox --region eu-central-1` |
-| Log groups the service created outside the stack (if any) | Created by AgentCore on first write | `aws logs delete-log-group --log-group-name <name> --profile folio-sandbox --region eu-central-1` |
+| Other log groups the service created outside the stack (if any) | Created by AgentCore on first write | `aws logs delete-log-group --log-group-name <name> --profile folio-sandbox --region eu-central-1` |

@@ -1,6 +1,7 @@
 """Synth test for the AgentCore stack (AgentCore spec R12-R15, R17): no AWS calls, no Docker build."""
 
 import json
+from pathlib import Path
 from typing import Any
 
 import aws_cdk as cdk
@@ -136,10 +137,19 @@ def test_secret_has_no_real_value_in_the_template(template: dict[str, Any]) -> N
     assert "OPENROUTER" not in json.dumps(secret[0]["Properties"]["GenerateSecretString"])
 
 
-def test_logs_kept_30_days(template: dict[str, Any]) -> None:
-    group = only(template, "AWS::Logs::LogGroup")
-    assert group["Properties"]["RetentionInDays"] == 30
-    assert group["DeletionPolicy"] == "Delete"
+def test_stack_leaves_the_runtime_log_group_to_agentcore(template: dict[str, Any]) -> None:
+    # AgentCore creates `<runtime id>-DEFAULT` while the runtime is still creating, before the stack could;
+    # a stack-owned group with that name fails with AlreadyExists (first deploy, 2026-11-29).
+    assert resources(template, "AWS::Logs::LogGroup") == []
+
+
+def test_make_keeps_runtime_logs_30_days_and_removes_them() -> None:
+    makefile = (Path(__file__).resolve().parents[1] / "Makefile").read_text()
+    deploy = makefile.split("\ndeploy:", 1)[1].split("\n\n", 1)[0]
+    assert "$(MAKE) --no-print-directory log-retention" in deploy
+    assert 'put-retention-policy --log-group-name "$(LOG_GROUP)" --retention-in-days 30' in makefile
+    assert 'delete-log-group --log-group-name "$(LOG_GROUP)"' in makefile
+    assert "LOG_GROUP = /aws/bedrock-agentcore/runtimes/" in makefile
 
 
 def test_every_taggable_resource_has_owner_and_project(template: dict[str, Any]) -> None:

@@ -171,3 +171,8 @@ is built and tested now; R12–R17 deploy, R10 and R19 measurements wait for it.
   always embeds queries with the chunks' model.
 - **Profile renamed after merge (PR #16).** The AWS profile is now `folio-sandbox` (the project's own
   account), not `sandbox`; R16 and step 10 apply with the new name.
+- **Runtime log group left to AgentCore (first deploy, 2026-11-29).** AgentCore creates
+  `<runtime id>-DEFAULT` while the runtime is still creating, so a stack-owned group with that name
+  failed with AlreadyExists and the stack rolled back. The stack no longer creates it; `make deploy`
+  sets 30-day retention (`log-retention`) and `make destroy-logs` deletes it at teardown (R12, R17 kept).
+  `make deploy` takes `CDK_ARGS` (e.g. `--require-approval never`, since CDK cannot ask without a terminal).
