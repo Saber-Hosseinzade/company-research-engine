@@ -36,7 +36,7 @@ code, not the test; never skip or delete one. Tests stay offline. `make help` li
 
 ## Environment
 
-AWS profile `sandbox`, region `eu-central-1`, both set by the dev container; log in with
+AWS profile `folio-sandbox`, region `eu-central-1`, both set by the dev container; log in with
 `make sso-login`. Use no other profile or region. Docker runs inside the dev container.
 Ask before the first call to a new Bedrock model: for third-party models it creates an AWS Marketplace
 subscription with its own charges.

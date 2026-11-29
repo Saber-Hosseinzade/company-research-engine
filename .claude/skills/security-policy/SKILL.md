@@ -15,7 +15,7 @@ A design or change must meet every rule below, or name the rule it cannot meet a
 
 ## AWS
 
-- S3. Profile `sandbox`, region `eu-central-1` only. No other account or region, including in examples.
+- S3. Profile `folio-sandbox`, region `eu-central-1` only. No other account or region, including in examples.
 - S4. Least privilege: IAM policies name specific actions and resources; no `*` on both.
 - S5. No public S3 buckets, open security groups or unauthenticated endpoints.
 - S6. Every resource has an owner tag and a way to delete it (IaC or a documented command).

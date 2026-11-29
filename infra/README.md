@@ -1,6 +1,6 @@
 # infra: the filings agent on AgentCore Runtime
 
-One CDK stack (`research_stack.py`, Python) in the `sandbox` profile's account, region `eu-central-1`:
+One CDK stack (`research_stack.py`, Python) in the `folio-sandbox` profile's account, region `eu-central-1`:
 
 - an AgentCore Runtime (platform V2, public network, HTTP, IAM/SigV4 callers only) running the same
   image as local Compose;
@@ -24,7 +24,7 @@ Each of these changes the AWS account; run them only when you mean to.
 4. Set the app secret. Write the JSON to a file outside the repo, then:
 
    ```sh
-   aws secretsmanager put-secret-value --profile sandbox --region eu-central-1 \
+   aws secretsmanager put-secret-value --profile folio-sandbox --region eu-central-1 \
      --secret-id company-research-engine/app --secret-string file:///path/to/app-secret.json
    ```
 
@@ -46,6 +46,6 @@ log group. These stay:
 
 | What | Why | How to remove |
 | --- | --- | --- |
-| App secret and the cluster's credential secret | Secrets Manager keeps a deleted secret for its recovery window (7–30 days), and it can't be recreated with the same name meanwhile | `aws secretsmanager delete-secret --secret-id <arn> --force-delete-without-recovery --profile sandbox --region eu-central-1` |
-| CDK bootstrap stack `CDKToolkit`, its S3 bucket and ECR repository (holds the pushed images) | Shared by every CDK app in the account | Empty the bucket and the repository, then `aws cloudformation delete-stack --stack-name CDKToolkit --profile sandbox --region eu-central-1` |
-| Log groups the service created outside the stack (if any) | Created by AgentCore on first write | `aws logs delete-log-group --log-group-name <name> --profile sandbox --region eu-central-1` |
+| App secret and the cluster's credential secret | Secrets Manager keeps a deleted secret for its recovery window (7–30 days), and it can't be recreated with the same name meanwhile | `aws secretsmanager delete-secret --secret-id <arn> --force-delete-without-recovery --profile folio-sandbox --region eu-central-1` |
+| CDK bootstrap stack `CDKToolkit`, its S3 bucket and ECR repository (holds the pushed images) | Shared by every CDK app in the account | Empty the bucket and the repository, then `aws cloudformation delete-stack --stack-name CDKToolkit --profile folio-sandbox --region eu-central-1` |
+| Log groups the service created outside the stack (if any) | Created by AgentCore on first write | `aws logs delete-log-group --log-group-name <name> --profile folio-sandbox --region eu-central-1` |

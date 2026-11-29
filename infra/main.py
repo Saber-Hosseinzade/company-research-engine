@@ -1,4 +1,4 @@
-"""CDK app: `make deploy` / `make destroy` (AgentCore spec R16). Profile sandbox, eu-central-1 only."""
+"""CDK app: `make deploy` / `make destroy` (AgentCore spec R16). Profile folio-sandbox, eu-central-1 only."""
 
 import os
 from pathlib import Path

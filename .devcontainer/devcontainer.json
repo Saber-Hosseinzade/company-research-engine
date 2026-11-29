@@ -27,7 +27,7 @@
   // them) and the git-ignored PROJECT_CONTEXT.md from its template.
   "initializeCommand": "sh .devcontainer/initialize.sh ${localWorkspaceFolderBasename}",
   "mounts": [
-    // This project's own AWS config folder on the host, not ~/.aws. Its `sandbox` profile points at
+    // This project's own AWS config folder on the host, not ~/.aws. Its `folio-sandbox` profile points at
     // this project's account; only these credentials are visible inside the container.
     "source=${localEnv:HOME}/.aws-projects/${localWorkspaceFolderBasename},target=/home/vscode/.aws,type=bind",
     // Claude Code login, settings and history survive container rebuilds
@@ -39,7 +39,7 @@
   ],
 
   "containerEnv": {
-    "AWS_PROFILE": "sandbox",
+    "AWS_PROFILE": "folio-sandbox",
     "AWS_REGION": "eu-central-1",
     "AWS_DEFAULT_REGION": "eu-central-1",
     "CLAUDE_CONFIG_DIR": "/home/vscode/.claude",
