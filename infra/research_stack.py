@@ -1,4 +1,4 @@
-"""The AgentCore deployment (AgentCore spec R12-R15, R17): one stack in the sandbox account, eu-central-1.
+"""The AgentCore deployment (AgentCore spec R12-R15, R17): one stack in folio-sandbox, eu-central-1.
 
 Aurora PostgreSQL Serverless v2 (0 ACU when idle) holds the filings; the runtime reaches it only through
 the RDS Data API over HTTPS with IAM, so the runtime runs in PUBLIC network mode with no NAT gateway. The

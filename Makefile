@@ -1,6 +1,6 @@
 # Shortcuts for common commands. Run `make help` to list them.
 
-PROFILE ?= sandbox
+PROFILE ?= folio-sandbox
 
 .PHONY: help sso-login sso-whoami install hooks test cov lint fmt typecheck check evals tests-unlock db-up db-down fetch m0-report pages golden-check ingest test-db chunk embed eval-retrieval eval-v0 serve up \
 	synth bootstrap deploy destroy invoke db-copy outputs golden-check-aurora
@@ -8,10 +8,10 @@ PROFILE ?= sandbox
 help:  ## List the targets
 	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-12s %s\n", $$1, $$2}'
 
-sso-login:  ## Log in to AWS SSO (sandbox profile, device code)
+sso-login:  ## Log in to AWS SSO (folio-sandbox profile, device code)
 	aws sso login --profile $(PROFILE) --use-device-code
 
-sso-whoami:  ## Show the identity the sandbox profile resolves to
+sso-whoami:  ## Show the identity the folio-sandbox profile resolves to
 	aws sts get-caller-identity --profile $(PROFILE)
 
 install:  ## Install exactly what uv.lock pins
@@ -86,8 +86,8 @@ serve:  ## Run the API and question page locally with reload (http://127.0.0.1:8
 up:  ## Build and start the app and Postgres in Docker (http://127.0.0.1:8000)
 	docker compose up -d --build
 
-# --- AgentCore deployment (infra/, AgentCore spec R16). Sandbox profile and eu-central-1 only. -------------
-AWS_ENV = AWS_PROFILE=sandbox AWS_REGION=eu-central-1 AWS_DEFAULT_REGION=eu-central-1
+# --- AgentCore deployment (infra/, AgentCore spec R16). folio-sandbox profile and eu-central-1 only. -------
+AWS_ENV = AWS_PROFILE=folio-sandbox AWS_REGION=eu-central-1 AWS_DEFAULT_REGION=eu-central-1
 CDK = cd infra && npm ci --no-audit --no-fund --silent && $(AWS_ENV) npx cdk
 OUTPUTS = infra/cdk-outputs.json
 output = $(or $(shell python3 -c "import json;print(json.load(open('$(OUTPUTS)'))['CompanyResearchEngine']['$(1)'])" 2>/dev/null),$(error No $(1) in $(OUTPUTS): run `make deploy` first))
@@ -97,7 +97,7 @@ Q ?= What was total revenue in the latest fiscal year?
 synth:  ## Synthesise the AgentCore stack locally (no AWS changes; OWNER=<name>)
 	$(CDK) synth --quiet
 
-bootstrap:  ## One-time CDK bootstrap of the sandbox account in eu-central-1 (creates AWS resources)
+bootstrap:  ## One-time CDK bootstrap of the folio-sandbox account in eu-central-1 (creates AWS resources)
 	$(CDK) bootstrap
 
 deploy:  ## Deploy the AgentCore stack (creates AWS resources that cost money; OWNER=<name>)

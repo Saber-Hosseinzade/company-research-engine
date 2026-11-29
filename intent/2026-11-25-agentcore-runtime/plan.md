@@ -169,3 +169,5 @@ is built and tested now; R12–R17 deploy, R10 and R19 measurements wait for it.
   `EMBEDDING_MODEL_ID` from `.env.local` or the environment instead of hard-coded defaults, and
   `make db-copy` refuses chunks embedded with a model other than `EMBEDDING_MODEL_ID`, so the runtime
   always embeds queries with the chunks' model.
+- **Profile renamed after merge (PR #16).** The AWS profile is now `folio-sandbox` (the project's own
+  account), not `sandbox`; R16 and step 10 apply with the new name.

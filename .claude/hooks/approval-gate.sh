@@ -10,7 +10,7 @@
 #   - gh pr merge: deny (a person merges pull requests).
 #   - git commit without a GitHub noreply user.email: deny.
 #   - New or removed dependencies: ask (security-policy S12).
-#   - AWS: any profile other than sandbox or region other than eu-central-1: deny;
+#   - AWS: any profile other than folio-sandbox or region other than eu-central-1: deny;
 #     commands that change resources: ask.
 jq=/usr/bin/jq # absolute path, so a jq earlier on PATH is never used
 
@@ -142,13 +142,13 @@ case "$tool" in
       decide ask "This changes the project's dependencies. Check the package against security-policy S12 (maintained, public source) before approving."
     fi
 
-    # AWS: sandbox profile and eu-central-1 only; resource changes need a person.
+    # AWS: folio-sandbox profile and eu-central-1 only; resource changes need a person.
     if [[ "$cmd" =~ (^|[;&|[:space:]])(aws|cdk|sam|terraform|agentcore)[[:space:]] ]]; then
-      if [[ "$cmd" =~ --profile[=[:space:]]+([^[:space:]]+) ]] && [ "${BASH_REMATCH[1]}" != "sandbox" ]; then
-        decide deny "AWS profile ${BASH_REMATCH[1]} is not allowed; use the sandbox profile only."
+      if [[ "$cmd" =~ --profile[=[:space:]]+([^[:space:]]+) ]] && [ "${BASH_REMATCH[1]}" != "folio-sandbox" ]; then
+        decide deny "AWS profile ${BASH_REMATCH[1]} is not allowed; use the folio-sandbox profile only."
       fi
-      if [[ "$cmd" =~ AWS_PROFILE=([^[:space:]]+) ]] && [ "${BASH_REMATCH[1]}" != "sandbox" ]; then
-        decide deny "AWS profile ${BASH_REMATCH[1]} is not allowed; use the sandbox profile only."
+      if [[ "$cmd" =~ AWS_PROFILE=([^[:space:]]+) ]] && [ "${BASH_REMATCH[1]}" != "folio-sandbox" ]; then
+        decide deny "AWS profile ${BASH_REMATCH[1]} is not allowed; use the folio-sandbox profile only."
       fi
       if [[ "$cmd" =~ (--region[=[:space:]]+|AWS(_DEFAULT)?_REGION=)([^[:space:]]+) ]] && [ "${BASH_REMATCH[3]}" != "eu-central-1" ]; then
         decide deny "Region ${BASH_REMATCH[3]} is not allowed; use eu-central-1 only."
@@ -156,7 +156,7 @@ case "$tool" in
       if [[ "$cmd" =~ aws[[:space:]]+s3[[:space:]]+(cp|mv|rm|sync|mb|rb)[[:space:]] ]] ||
         [[ "$cmd" =~ aws[[:space:]]+[a-z0-9-]+[[:space:]]+(create|delete|put|update|terminate|run|start|stop|modify|attach|detach|remove|deploy|invoke)[a-z0-9-]* ]] ||
         [[ "$cmd" =~ (cdk|sam|terraform|agentcore)[[:space:]]+(deploy|destroy|apply|launch|delete) ]]; then
-        decide ask "This changes AWS resources in the sandbox account. Approve only if you expect this change."
+        decide ask "This changes AWS resources in the folio-sandbox account. Approve only if you expect this change."
       fi
     fi
     ;;

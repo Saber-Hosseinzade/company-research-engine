@@ -285,3 +285,27 @@ def test_dependency_change_still_asks(feature: Path) -> None:
 
 def test_other_aws_region_is_still_denied(feature: Path) -> None:
     assert decision("aws s3 ls --region us-east-1", feature) == "deny"
+
+
+# The project's AWS profile is folio-sandbox; any other profile, including the old name, is denied.
+@pytest.mark.parametrize(
+    "command",
+    [
+        "aws s3 ls --profile sandbox",
+        "AWS_PROFILE=sandbox aws s3 ls",
+        "aws sts get-caller-identity --profile=default",
+    ],
+)
+def test_other_aws_profile_is_denied(command: str, feature: Path) -> None:
+    assert decision(command, feature) == "deny"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "aws sts get-caller-identity --profile folio-sandbox",
+        "AWS_PROFILE=folio-sandbox aws sts get-caller-identity",
+    ],
+)
+def test_folio_sandbox_profile_is_allowed(command: str, feature: Path) -> None:
+    assert decision(command, feature) == "allow"

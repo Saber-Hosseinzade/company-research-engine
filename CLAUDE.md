@@ -36,7 +36,7 @@ code, not the test; never skip or delete one. Tests stay offline. `make help` li
 
 ## Environment
 
-AWS profile `sandbox`, region `eu-central-1`, both set by the dev container; log in with
+AWS profile `folio-sandbox`, region `eu-central-1`, both set by the dev container; log in with
 `make sso-login`. Use no other profile or region. Docker runs inside the dev container.
 Ask before the first call to a new Bedrock model: for third-party models it creates an AWS Marketplace
 subscription with its own charges.
@@ -53,7 +53,9 @@ subscription with its own charges.
 - **Test:** bugs are fixed test-first (`/bugfix`, tests locked during the fix). Changes to `CLAUDE.md`
   or `.claude/` are regression-tested by `make evals`.
 - **Deploy:** PRs are reviewed against `REVIEW.md` (`/pr-review`, `claude-review` in CI); a human
-  approves the merge. `.claude/hooks/approval-gate.sh` enforces the gates.
+  approves the merge. `.claude/hooks/approval-gate.sh` enforces the gates. After opening a PR or
+  pushing to one, run the `pr-loop` skill: fix the review's findings until checks and review are clean,
+  then tell the user the PR is ready for their review and merge.
 - **Maintain:** `maintain.yml` turns a control-band breach of the CI failure rate into an intent PR.
   Every fixed incident gets an eval.
 
