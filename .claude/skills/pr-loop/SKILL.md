@@ -1,6 +1,6 @@
 ---
 name: pr-loop
-description: After opening a PR or pushing to one, wait for CI and the claude-review comment, fix the findings, push, and repeat until the checks pass and the review has nothing left to fix; then tell the user the branch is ready to merge. Use after every `gh pr create` and every push to a PR branch.
+description: After opening a PR or pushing to one, wait for CI and the claude-review comment, fix the findings, push, and repeat until the checks pass and the review has nothing left to fix; then tell the user the PR is ready for their review and merge. Use after every `gh pr create` and every push to a PR branch.
 ---
 
 # Drive a PR to ready-to-merge
