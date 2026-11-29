@@ -65,14 +65,15 @@ AWS (CDK, Python, `infra/`)
     - the latest stable Aurora PostgreSQL, 18.6 today: 0 ACU from 18.3, Data API from 18.3,
       pgvector 0.8.2. A single `db.serverless` writer. New clusters get the newest Aurora serverless
       platform version (4 in eu-central-1) automatically;
-    - minimum 0 ACU, auto-pause after 5 minutes idle, maximum 4 ACU;
+    - minimum 0 ACU, auto-pause after 5 minutes idle, maximum 4 ACU (amended 2026-11-29: maximum 2 ACU, see plan.md departures);
     - Data API enabled, master credentials managed in Secrets Manager;
     - storage encrypted, a security group with no inbound rules;
   - the image asset (built for `linux/arm64`, pushed to ECR);
   - one app secret for `OPENROUTER_API_KEY` and `SUPABASE_DATABASE_URL`, created without a value; the
     user sets it with the AWS CLI, so no secret is ever in CDK, synth output or Git;
   - the runtime's execution role;
-  - a CloudWatch log group with 30-day retention;
+  - a CloudWatch log group with 30-day retention (amended 2026-11-29: AgentCore creates the group and `make deploy`
+    sets the retention, see plan.md departures);
   - the AgentCore Runtime:
     - platform version V2, set explicitly (V1 is the default). V2 starts sessions from a snapshot,
       which keeps cold starts fast at any image size;
