@@ -67,7 +67,9 @@ day paused); the app retries for up to 60 s, then answers 503.
 `make destroy` deletes the stack: the runtime, the Aurora cluster **without a final snapshot** (the
 data is rebuilt with `make fetch ingest chunk embed db-copy`), the VPC and the execution role. Then
 `make destroy-logs` deletes the runtime's log group: AgentCore creates it itself while the runtime is
-being created, so the stack cannot own it, and `make deploy` sets its 30-day retention instead. These stay:
+being created, so the stack cannot own it, and `make deploy` sets its 30-day retention instead.
+`destroy-logs` finds the group through `infra/cdk-outputs.json`; without that file (a fresh clone), delete
+`/aws/bedrock-agentcore/runtimes/<runtime id>-DEFAULT` with the command in the last row below. These stay:
 
 | What | Why | How to remove |
 | --- | --- | --- |
