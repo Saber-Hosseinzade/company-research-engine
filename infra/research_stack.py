@@ -61,7 +61,7 @@ class ResearchStack(Stack):  # type: ignore[misc]  # aws_cdk is not analysed (py
             ),
             writer=rds.ClusterInstance.serverless_v2("writer"),
             serverless_v2_min_capacity=0,
-            serverless_v2_max_capacity=4,
+            serverless_v2_max_capacity=2,  # user decision 2026-11-29 (spec R12 said 4)
             serverless_v2_auto_pause_duration=Duration.minutes(5),
             enable_data_api=True,
             credentials=rds.Credentials.from_generated_secret("postgres"),

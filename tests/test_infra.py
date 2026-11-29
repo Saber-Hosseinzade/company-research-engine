@@ -60,7 +60,7 @@ def test_aurora_scales_to_zero_with_data_api_and_no_public_endpoint(template: di
     assert props["EngineVersion"] == "18.6"
     assert props["ServerlessV2ScalingConfiguration"] == {
         "MinCapacity": 0,
-        "MaxCapacity": 4,
+        "MaxCapacity": 2,
         "SecondsUntilAutoPause": 300,
     }
     assert props["EnableHttpEndpoint"] is True

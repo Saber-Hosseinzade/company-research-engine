@@ -4,7 +4,7 @@ One CDK stack (`research_stack.py`, Python) in the `folio-sandbox` profile's acc
 
 - an AgentCore Runtime (platform V2, public network, HTTP, IAM/SigV4 callers only) running the same
   image as local Compose;
-- Aurora PostgreSQL 18.6 Serverless v2 (0–4 ACU, pauses after 5 minutes idle) with the RDS Data API,
+- Aurora PostgreSQL 18.6 Serverless v2 (0–2 ACU, pauses after 5 minutes idle) with the RDS Data API,
   in a VPC with two isolated subnets and no NAT or internet gateway;
 - the app secret (`company-research-engine/app`) and the runtime's execution role. The runtime's log
   group is created by AgentCore; `make deploy` keeps it 30 days.

@@ -176,3 +176,5 @@ is built and tested now; R12–R17 deploy, R10 and R19 measurements wait for it.
   failed with AlreadyExists and the stack rolled back. The stack no longer creates it; `make deploy`
   sets 30-day retention (`log-retention`) and `make destroy-logs` deletes it at teardown (R12, R17 kept).
   `make deploy` takes `CDK_ARGS` (e.g. `--require-approval never`, since CDK cannot ask without a terminal).
+- **Aurora maximum 2 ACU, not 4 (user decision, 2026-11-29).** Lowered before the first data copy to cap
+  compute cost; R12's other settings (0 ACU minimum, auto-pause, Data API) are unchanged.
