@@ -7,7 +7,7 @@
 set -eu
 
 name=$1
-mkdir -p "$HOME/.aws-sandbox" "$HOME/.claude-projects/$name"
+mkdir -p "$HOME/.aws-projects/$name" "$HOME/.claude-projects/$name"
 
 # The project record, created once from the template committed in the repo.
 if [ ! -e PROJECT_CONTEXT.md ] && [ -f PROJECT_CONTEXT.template.md ]; then
