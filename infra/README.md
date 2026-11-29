@@ -17,7 +17,25 @@ checks the synthesised template offline.
 
 Each of these changes the AWS account; run them only when you mean to.
 
-1. Log in: `make sso-login`.
+1. Log in: `make sso-login`. The dev container mounts the host folder
+   `~/.aws-projects/<repo folder name>` as `~/.aws`; create its `config` on the host once, then rebuild
+   the container:
+
+   ```ini
+   [profile folio-sandbox]
+   sso_session = <session name>
+   sso_account_id = <the project account's ID>
+   sso_role_name = AdministratorAccess
+   region = eu-central-1
+
+   [sso-session <session name>]
+   sso_start_url = <your AWS access portal URL>
+   sso_region = <the IAM Identity Center region>
+   sso_registration_scopes = sso:account:access
+   ```
+
+   If the file is missing, `make sso-login` fails with "profile not found". `make sso-whoami` shows
+   which role and account you got.
 2. Once per account: `make bootstrap`.
 3. `OWNER=<your name> make deploy`. The outputs (runtime ARN, cluster ARN, secret ARNs) go to
    `infra/cdk-outputs.json`, which is git-ignored.
