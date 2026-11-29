@@ -50,7 +50,10 @@ Each of these changes the AWS account; run them only when you mean to.
    ```
 
    The JSON has two keys: `{"OPENROUTER_API_KEY": "...", "SUPABASE_DATABASE_URL": "postgresql://..."}`.
-   A runtime session started before this keeps the old value; new sessions read it at start.
+   You can also set it in the console (Secrets Manager → Retrieve secret value → Edit; remove the
+   `placeholder` key). Until `OPENROUTER_API_KEY` is in the secret, the app reads it again on every
+   request; once it is, each process keeps the value, so a later change (such as a new key) needs a
+   redeploy.
 5. Copy the data: `make db-copy` (local Postgres must hold the embedded chunks: `make db-up`). Then
    `make golden-check-aurora` should report `problems=0`.
 6. Ask one question: `make invoke` (or `TICKER=AMD Q="..." make invoke`).

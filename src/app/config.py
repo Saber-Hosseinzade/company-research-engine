@@ -7,7 +7,6 @@ replace the environment values at startup (AgentCore spec R5). Secret values are
 """
 
 import json
-from functools import cache
 from typing import Any, Literal
 
 from pydantic import SecretStr
@@ -15,6 +14,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Settings read from the app secret when APP_SECRET_ID is set.
 SECRET_KEYS = ("OPENROUTER_API_KEY", "SUPABASE_DATABASE_URL")
+REQUIRED_SECRET_KEY = "OPENROUTER_API_KEY"  # until it is present, the secret is read again on each call
 
 
 class SecretError(RuntimeError):
@@ -53,9 +53,30 @@ def _secrets_client(region: str) -> Any:
     return boto3.client("secretsmanager", region_name=region)
 
 
-@cache
-def _secret_values(secret_id: str, region: str) -> dict[str, str]:
-    """The SECRET_KEYS present in the secret, read once per process."""
+class _CompleteSecretCache:
+    """Caches the secret's values per process, but only once they include REQUIRED_SECRET_KEY.
+
+    An incomplete read (the stack's placeholder before the key is set) is not kept, so a secret set after
+    the first read is seen on the next call instead of staying hidden until the process restarts.
+    """
+
+    def __init__(self) -> None:
+        self._values: dict[tuple[str, str], dict[str, str]] = {}
+
+    def __call__(self, secret_id: str, region: str) -> dict[str, str]:
+        if (secret_id, region) in self._values:
+            return self._values[(secret_id, region)]
+        values = _read_secret(secret_id, region)
+        if REQUIRED_SECRET_KEY in values:
+            self._values[(secret_id, region)] = values
+        return values
+
+    def cache_clear(self) -> None:
+        self._values.clear()
+
+
+def _read_secret(secret_id: str, region: str) -> dict[str, str]:
+    """The SECRET_KEYS present in the secret."""
     try:
         raw = _secrets_client(region).get_secret_value(SecretId=secret_id)["SecretString"]
     except Exception as exc:
@@ -67,6 +88,9 @@ def _secret_values(secret_id: str, region: str) -> dict[str, str]:
     if not isinstance(values, dict):
         raise SecretError("The app secret is not a JSON object.")
     return {k: str(values[k]) for k in SECRET_KEYS if values.get(k)}
+
+
+_secret_values = _CompleteSecretCache()
 
 
 def get_settings() -> Settings:
