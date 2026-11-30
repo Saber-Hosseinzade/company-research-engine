@@ -21,6 +21,7 @@ from typing import Protocol
 
 from app.citations import excerpt_on_page, figure_in_text, normalise
 from app.draft import ComputedFigure, Draft, DraftClaim, QuotedFigure
+from app.edgar import filing_url
 from app.note import Citation, Claim, Figure, Note
 from app.pages import Filing
 from app.policy import DISCLAIMER, contains_advice
@@ -55,6 +56,8 @@ class FilingInfo:
     filing_date: date
     report_date: date | None
     amendment_no: int | None
+    cik: int
+    primary_document: str
 
 
 class Sources(Protocol):
@@ -197,6 +200,7 @@ def validate_claim(claim: DraftClaim, ticker: str, sources: Sources) -> Claim:
                 excerpt=c.excerpt,
                 form=info.form,
                 filing_date=info.filing_date.isoformat(),
+                url=filing_url(info.cik, info.accession, info.primary_document),
             )
         )
         labels.append(period_label(info))
@@ -291,6 +295,8 @@ class FileSources:
                 filing_date=row.filing_date,
                 report_date=row.report_date,
                 amendment_no=row.amendment_no,
+                cik=row.cik,
+                primary_document=row.primary_document,
             )
             for p in f.extraction.pages:
                 self._pages[(row.accession, p.index)] = p.text

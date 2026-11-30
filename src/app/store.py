@@ -13,6 +13,7 @@ from typing import Any, Protocol
 import psycopg
 
 from app.config import Settings, get_settings
+from app.edgar import filing_url
 from app.validate import FilingInfo
 
 
@@ -97,8 +98,9 @@ def page_view(conn: Conn, accession: str, page: int) -> PageView | None:
     if row is None:
         return None
     ticker, form, filed, cik, document, label, text = row
-    url = f"https://www.sec.gov/Archives/edgar/data/{cik}/{accession.replace('-', '')}/{document}"
-    return PageView(accession, page, ticker, form, str(filed), label, text, url)
+    return PageView(
+        accession, page, ticker, form, str(filed), label, text, filing_url(cik, accession, document)
+    )
 
 
 class DbSources:
@@ -115,7 +117,7 @@ class DbSources:
 
     def filing(self, accession: str) -> FilingInfo | None:
         row = self._conn.execute(
-            "SELECT accession, ticker, form, filing_date, report_date, amendment_no"
+            "SELECT accession, ticker, form, filing_date, report_date, amendment_no, cik, primary_document"
             " FROM filings WHERE accession = %s",
             (accession,),
         ).fetchone()

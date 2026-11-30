@@ -163,3 +163,99 @@ def test_every_taggable_resource_has_owner_and_project(template: dict[str, Any])
         assert pairs.get("project") == "company-research-engine", resource["Type"]
         checked += 1
     assert checked >= 8
+
+
+# Portfolio app caller (portfolio caller spec R1-R4): a Vercel OIDC provider and an invoke-only role.
+TEAM, PROJECT = "test-team", "test-app"
+ISSUER = f"oidc.vercel.com/{TEAM}"
+
+
+def synth(**caller: str) -> dict[str, Any]:
+    app = cdk.App()
+    stack = ResearchStack(
+        app,
+        "Test",
+        owner="test-owner",
+        model_id="anthropic/claude-haiku-5.5",
+        embedding_model_id="amazon/titan-embed-text-v2",
+        env=cdk.Environment(account="111111111111", region="eu-central-1"),
+        **caller,
+    )
+    result: dict[str, Any] = Template.from_stack(stack).to_json()
+    return result
+
+
+@pytest.fixture(scope="module")
+def with_caller() -> dict[str, Any]:
+    return synth(vercel_team=TEAM, vercel_project=PROJECT)
+
+
+def caller_role(template: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    (found,) = [
+        (k, r)
+        for k, r in template["Resources"].items()
+        if r["Type"] == "AWS::IAM::Role"
+        and "Federated" in json.dumps(r["Properties"]["AssumeRolePolicyDocument"])
+    ]
+    return found
+
+
+def test_without_vercel_names_there_is_no_provider_or_caller_role(template: dict[str, Any]) -> None:
+    assert resources(template, "AWS::IAM::OIDCProvider") == []
+    assert len(resources(template, "AWS::IAM::Role")) == 1
+    assert "CallerRoleArn" not in template.get("Outputs", {})
+
+
+def test_one_native_vercel_provider_with_team_issuer_and_audience(with_caller: dict[str, Any]) -> None:
+    props = only(with_caller, "AWS::IAM::OIDCProvider")["Properties"]
+    assert props["Url"] == f"https://{ISSUER}"
+    assert props["ClientIdList"] == [f"https://vercel.com/{TEAM}"]
+    kinds = {r["Type"] for r in with_caller["Resources"].values()}
+    assert not {k for k in kinds if k.startswith(("AWS::Lambda", "Custom::"))}  # no custom-resource Lambda
+
+
+def test_caller_trusts_only_production_and_preview_of_one_project(with_caller: dict[str, Any]) -> None:
+    _, role = caller_role(with_caller)
+    (statement,) = role["Properties"]["AssumeRolePolicyDocument"]["Statement"]
+    assert statement["Action"] == "sts:AssumeRoleWithWebIdentity"
+    assert set(statement["Condition"]) == {"StringEquals"}
+    assert statement["Condition"]["StringEquals"] == {
+        f"{ISSUER}:aud": f"https://vercel.com/{TEAM}",
+        f"{ISSUER}:sub": [
+            f"owner:{TEAM}:project:{PROJECT}:environment:production",
+            f"owner:{TEAM}:project:{PROJECT}:environment:preview",
+        ],
+    }
+    assert "*" not in json.dumps(statement["Condition"])
+    assert role["Properties"]["MaxSessionDuration"] == 3600
+
+
+def test_caller_may_only_invoke_this_runtime(with_caller: dict[str, Any]) -> None:
+    key, _ = caller_role(with_caller)
+    policies = [
+        p for p in resources(with_caller, "AWS::IAM::Policy") if {"Ref": key} in p["Properties"]["Roles"]
+    ]
+    found = [s for p in policies for s in p["Properties"]["PolicyDocument"]["Statement"]]
+    assert len(found) == 1
+    assert found[0]["Action"] == "bedrock-agentcore:InvokeAgentRuntime"
+    runtime = next(
+        k for k, r in with_caller["Resources"].items() if r["Type"] == "AWS::BedrockAgentCore::Runtime"
+    )
+    targets = json.dumps(found[0]["Resource"])
+    assert len(found[0]["Resource"]) == 2
+    assert targets.count(runtime) == 2 and "/runtime-endpoint/*" in targets
+    assert '"*"' not in targets
+
+
+def test_caller_role_arn_is_an_output(with_caller: dict[str, Any]) -> None:
+    key, _ = caller_role(with_caller)
+    assert with_caller["Outputs"]["CallerRoleArn"]["Value"] == {"Fn::GetAtt": [key, "Arn"]}
+
+
+def test_runtime_stays_iam_only_with_a_caller(with_caller: dict[str, Any]) -> None:
+    assert "AuthorizerConfiguration" not in only(with_caller, "AWS::BedrockAgentCore::Runtime")["Properties"]
+
+
+def test_half_the_vercel_names_is_an_error() -> None:
+    with pytest.raises(ValueError):
+        synth(vercel_team=TEAM)

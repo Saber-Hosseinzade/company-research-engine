@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
-from app.agent import Agent, ScopeError
+from app.agent import Agent, ScopeError, check_scope
 from app.draft import Draft
 from app.extract import extract_pages
 from app.llm import ChatUsage, ModelOutputError
@@ -211,3 +211,10 @@ def test_failed_redraft_keeps_the_first_drafts_claims() -> None:
     assert note.status == "answered" and len(note.claims) == 1
     assert note.run is not None and note.run.drafts == 2
     assert [name for name, _ in chat.calls] == ["plan", "draft", "draft"]
+
+
+@pytest.mark.parametrize(
+    "given, expected", [("GOOGL", "GOOG"), (" googl ", "GOOG"), ("goog", "GOOG"), ("NVDA", "NVDA")]
+)
+def test_scope_normalises_tickers_and_aliases(given: str, expected: str) -> None:
+    assert check_scope(given, " Revenue? ") == (expected, "Revenue?")

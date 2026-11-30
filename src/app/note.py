@@ -16,6 +16,7 @@ class Citation(BaseModel):
     excerpt: str = Field(min_length=1)
     form: str | None = None  # filled in by the validator from the filing (R5)
     filing_date: str | None = None
+    url: str | None = None  # EDGAR document URL, built in code from the filing (portfolio caller R9)
 
 
 class Figure(BaseModel):
@@ -61,3 +62,4 @@ class Note(BaseModel):
     disclaimer: str = ""
     dropped: dict[str, int] = {}  # claims removed by the validator, by reason (R6)
     run: RunMeta | None = None
+    schema_version: Literal["1"] = "1"  # bumped only by a breaking change for callers (portfolio caller R10)

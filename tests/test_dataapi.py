@@ -9,7 +9,7 @@ from botocore.exceptions import ClientError, EndpointConnectionError
 from app.dataapi import DataApiConnection, parameters, rewrite
 from app.ingest import schema_statements
 from app.retrieve import fts_candidates, vector_candidates
-from app.store import DatabaseUnavailable, DbSources, db_page_store
+from app.store import DatabaseUnavailable, DbSources, db_page_store, page_view
 
 RESUMING = ClientError(
     {"Error": {"Code": "DatabaseResumingException", "Message": "resuming"}}, "ExecuteStatement"
@@ -100,6 +100,8 @@ def test_dates_come_back_as_dates_and_nulls_as_none() -> None:
                 {"typeName": "date"},
                 {"typeName": "date"},
                 {"typeName": "int4"},
+                {"typeName": "int8"},
+                {"typeName": "text"},
             ],
             "records": [
                 [
@@ -109,6 +111,8 @@ def test_dates_come_back_as_dates_and_nulls_as_none() -> None:
                     {"stringValue": "2026-02-25"},
                     {"isNull": True},
                     {"longValue": 1},
+                    {"longValue": 1045810},
+                    {"stringValue": "nvda.htm"},
                 ]
             ],
         }
@@ -116,6 +120,7 @@ def test_dates_come_back_as_dates_and_nulls_as_none() -> None:
     info = DbSources(conn(client)).filing("a-1")
     assert info is not None
     assert (info.filing_date, info.report_date, info.amendment_no) == (date(2026, 2, 25), None, 1)
+    assert (info.cik, info.primary_document) == (1045810, "nvda.htm")
     method, call = client.calls[0]
     assert method == "execute_statement"
     assert call["resourceArn"] == "arn:cluster"
@@ -199,3 +204,21 @@ def test_schema_splits_into_single_statements() -> None:
     assert any(s.startswith("CREATE EXTENSION IF NOT EXISTS vector") for s in statements)
     assert all(";" not in s and "--" not in s for s in statements)
     assert len(statements) == 7  # 3 tables, 3 indexes, 1 extension
+
+
+class OneRow:
+    def __init__(self, row: tuple[Any, ...]) -> None:
+        self.row = row
+
+    def execute(self, *_: Any) -> OneRow:
+        return self
+
+    def fetchone(self) -> tuple[Any, ...]:
+        return self.row
+
+
+def test_page_view_links_the_edgar_document() -> None:
+    row = ("NVDA", "10-K", date(2026, 2, 25), 1045810, "nvda.htm", "51", "Revenue")
+    view = page_view(OneRow(row), "0001045810-26-000010", 51)  # type: ignore[arg-type]
+    assert view is not None
+    assert view.edgar_url == "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000010/nvda.htm"

@@ -62,10 +62,34 @@ Each of these changes the AWS account; run them only when you mean to.
 The first request after Aurora has paused waits for it to resume (about 15 s, 30 s or more after a
 day paused); the app retries for up to 60 s, then answers 503.
 
+## Portfolio app caller
+
+Optional: lets one Vercel project's server functions invoke the runtime, with no AWS keys stored in
+Vercel (`intent/2026-11-30-portfolio-app-caller/`). Give the Vercel team slug and project name at deploy
+time, both or neither; they are never written to the repo:
+
+```sh
+VERCEL_TEAM=<team slug> VERCEL_PROJECT=<project name> OWNER=<name> make deploy
+```
+
+(or `-c vercel_team=… -c vercel_project=…` in `CDK_ARGS`). The stack then adds:
+
+- an IAM OIDC identity provider for `https://oidc.vercel.com/<team>` (team issuer mode, audience
+  `https://vercel.com/<team>`);
+- a caller role that trusts only `owner:<team>:project:<project>:environment:production` and `…:preview`,
+  may only call `bedrock-agentcore:InvokeAgentRuntime` on this runtime, and lasts 1 hour per session;
+- the `CallerRoleArn` output, which goes in the Vercel project as `AWS_ROLE_ARN`, next to the `RuntimeArn`
+  output and `AWS_REGION` set to `eu-central-1`.
+
+Deploying again without the two names removes the provider and the role. Check the role's reach with
+`make caller-check`: `InvokeAgentRuntime` is allowed and every other listed action is denied. The org
+guardrails must allow creating the Vercel identity provider before the first deploy with these names.
+Callers follow [docs/invoke-contract.md](../docs/invoke-contract.md).
+
 ## Teardown
 
 `make destroy` deletes the stack: the runtime, the Aurora cluster **without a final snapshot** (the
-data is rebuilt with `make fetch ingest chunk embed db-copy`), the VPC and the execution role. Then
+data is rebuilt with `make fetch ingest chunk embed db-copy`), the VPC, the execution role and, if deployed, the Vercel identity provider and caller role. Then
 `make destroy-logs` deletes the runtime's log group: AgentCore creates it itself while the runtime is
 being created, so the stack cannot own it, and `make deploy` sets its 30-day retention instead.
 `destroy-logs` finds the group through `infra/cdk-outputs.json`; without that file (a fresh clone), delete

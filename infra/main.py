@@ -25,6 +25,10 @@ ResearchStack(
     owner=owner,
     model_id=local.model_id,
     embedding_model_id=local.embedding_model_id,
+    # Optional: the portfolio app's Vercel team slug and project name (infra/README.md, "Portfolio app
+    # caller"). Deploy inputs only, never stored in the repo.
+    vercel_team=app.node.try_get_context("vercel_team") or os.environ.get("VERCEL_TEAM") or None,
+    vercel_project=app.node.try_get_context("vercel_project") or os.environ.get("VERCEL_PROJECT") or None,
     env=cdk.Environment(account=os.environ.get("CDK_DEFAULT_ACCOUNT"), region=REGION),
 )
 app.synth()
