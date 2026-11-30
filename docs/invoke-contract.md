@@ -110,8 +110,9 @@ Other AWS-side failures (throttling, access denied, validation) are other SDK er
 
 Measured 2026-11-30 with `make invoke` from the dev container (client wall time, NVDA revenue question):
 
-- cold: 36.1 s. The database had been paused since the day before, and this was the first request to a
-  new runtime version; the agent itself took 29 s.
+- cold: 36.1 s. This combines two waits: the database had been paused since the day before, and it was the
+  first request to a newly deployed runtime version. The agent itself took 29 s. A cold start from the
+  database pause alone (runtime already running) was not measured separately; expect it to be no slower.
 - warm: 11.1 s, of which the agent took 8 s (13–14 s on 2026-11-29).
 
 The database pauses after 5 minutes idle, so the first question after a quiet spell is the slow one. The

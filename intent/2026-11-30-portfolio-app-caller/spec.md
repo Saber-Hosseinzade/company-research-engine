@@ -27,7 +27,9 @@ account):
 - R6. SCP 1 allows `iam:CreateOpenIDConnectProvider`, `DeleteOpenIDConnectProvider`,
   `TagOpenIDConnectProvider`, `UntagOpenIDConnectProvider`, `UpdateOpenIDConnectProviderThumbprint`,
   `AddClientIDToOpenIDConnectProvider` and `RemoveClientIDFromOpenIDConnectProvider`. SCP 2 denies them on
-  any resource except `arn:aws:iam::*:oidc-provider/oidc.vercel.com/*`.
+  any resource except the one Vercel team's provider, `arn:aws:iam::*:oidc-provider/oidc.vercel.com/<team>`.
+  Amended 2026-11-30 (was `oidc.vercel.com/*`): with a wildcard, an intruder with admin could trust their own
+  Vercel team, and the RCP does not cover `AssumeRoleWithWebIdentity` (plan.md, Departures).
 - R7. The builder's checks gain cases. Must allow:
   - creating the Vercel provider;
   - creating, putting a policy on, and passing the `CompanyResearchEngine-*` caller role;
