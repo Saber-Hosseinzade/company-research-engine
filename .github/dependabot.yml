@@ -25,11 +25,15 @@ updates:
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
 
-  # Runtime image base (Dockerfile, pinned by tag and digest)
+  # Runtime image base (Dockerfile, pinned by tag and digest). Patch releases only: a Python minor or major
+  # version (3.14 -> 3.15) is a toolchain change made on purpose, with the dev container, uv.lock and tests.
   - package-ecosystem: docker
     directory: /
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
+    ignore:
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       docker: { patterns: ["*"] }
 
