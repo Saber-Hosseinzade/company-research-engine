@@ -1,5 +1,6 @@
 """Offline tests for the HTTP API and question page (plan-m6). The agent and page lookup are faked."""
 
+import json
 import logging
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
@@ -8,8 +9,9 @@ from typing import Any, cast
 import pytest
 from fastapi.testclient import TestClient
 
+from app import api
 from app.agent import Agent
-from app.api import STATIC, AgentFactory, PageLookup, agent_factory, app, highlight, page_lookup
+from app.api import STATIC, AgentFactory, PageLookup, agent_factory, app, chat_memory, highlight, page_lookup
 from app.llm import ModelNotConfigured, ModelOutputError
 from app.note import Citation, Claim, Note
 from app.store import DatabaseUnavailable, PageView
@@ -22,6 +24,22 @@ NOTE = Note(
 )
 
 
+CHAT_EVENTS: list[dict[str, Any]] = [
+    {"type": "status", "stage": "resolving", "text": "Reading the conversation"},
+    {"type": "summary", "text": "Revenue grew."},
+    {"type": "claim", "claim": NOTE.claims[0].model_dump()},
+    {
+        "type": "done",
+        "status": "answered",
+        "ticker": "NVDA",
+        "question": "q",
+        "disclaimer": "d",
+        "dropped": {},
+        "run": None,
+    },
+]
+
+
 class FakeAgent:
     def __init__(self, error: Exception | None = None) -> None:
         self.error = error
@@ -32,6 +50,13 @@ class FakeAgent:
         if self.error is not None:
             raise self.error
         return NOTE
+
+    def chat_events(self, conversation_id: str, message: str, memory: Any) -> Iterator[dict[str, Any]]:
+        self.calls.append((conversation_id, message))
+        yield {"type": "status", "stage": "resolving", "text": "Reading the conversation"}
+        if self.error is not None:
+            raise self.error
+        yield from CHAT_EVENTS[1:]
 
 
 class Factory:
@@ -214,3 +239,119 @@ def test_googl_is_accepted_as_an_alias(client: TestClient, route: str) -> None:
     use(factory)
     response = client.post(route, json={"ticker": "GOOGL", "question": "How did revenue change?"})
     assert response.status_code == 200
+
+
+# --- schema version 2: chat over server-sent events (V1 chat spec R1-R4) ---
+
+CID = "conv-" + "d" * 32
+
+
+def chat_body(**over: Any) -> dict[str, Any]:
+    return {"schema_version": 2, "conversation_id": CID, "message": "NVIDIA revenue?"} | over
+
+
+def sse(response: Any) -> list[dict[str, Any]]:
+    chunks = [c for c in response.text.split("\n\n") if c]
+    assert all(c.startswith("data: ") for c in chunks)
+    return [json.loads(c.removeprefix("data: ")) for c in chunks]
+
+
+def test_chat_turn_streams_events_as_sse(client: TestClient) -> None:
+    factory = Factory()
+    use(factory)
+    app.dependency_overrides[chat_memory] = lambda: lambda: object()
+    response = client.post("/invocations", json=chat_body())
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert response.headers["cache-control"] == "no-cache"
+    assert response.headers["x-accel-buffering"] == "no"
+    assert sse(response) == CHAT_EVENTS
+    assert factory.agents[0].calls == [(CID, "NVIDIA revenue?")]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        chat_body(conversation_id="short"),
+        chat_body(conversation_id="-" + "a" * 40),
+        chat_body(conversation_id="a" * 40 + "!"),
+        chat_body(conversation_id="a" * 101),
+        chat_body(message="   "),
+        chat_body(message="x" * 1001),
+        chat_body(extra="field"),
+        {"schema_version": 3, "ticker": "NVDA", "question": "Revenue?"},
+        {"schema_version": 2, "ticker": "NVDA", "question": "Revenue?"},
+        chat_body(schema_version=2.0),
+        chat_body(schema_version=True),
+        {"schema_version": "1", "ticker": "NVDA", "question": "Revenue?"},
+        {"schema_version": None, "ticker": "NVDA", "question": "Revenue?"},
+    ],
+)
+def test_invalid_chat_requests_get_422_before_any_agent(client: TestClient, body: dict[str, Any]) -> None:
+    factory = Factory()
+    use(factory)
+    app.dependency_overrides[chat_memory] = lambda: lambda: object()
+    assert client.post("/invocations", json=body).status_code == 422
+    assert factory.agents == []
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (ModelOutputError("secret model text"), 502),
+        (ModelNotConfigured("x"), 503),
+        (DatabaseUnavailable("x"), 503),
+        (RuntimeError("secret"), 500),
+    ],
+)
+def test_a_failure_mid_stream_becomes_one_error_event(
+    client: TestClient, error: Exception, code: int
+) -> None:
+    use(Factory(error))
+    app.dependency_overrides[chat_memory] = lambda: lambda: object()
+    response = client.post("/invocations", json=chat_body())
+    assert response.status_code == 200
+    events = sse(response)
+    assert [e["type"] for e in events] == ["status", "error"]
+    assert events[-1]["code"] == code
+    assert "secret" not in response.text
+
+
+def test_schema_version_1_is_still_answered_as_json(client: TestClient) -> None:
+    use(Factory())
+    response = client.post(
+        "/invocations", json={"schema_version": 1, "ticker": "NVDA", "question": "Revenue?"}
+    )
+    assert response.status_code == 200
+    assert Note.model_validate(response.json()) == NOTE
+
+
+@pytest.mark.parametrize(("body", "field"), [({"ticker": "NVDA"}, "question"), ({}, "ticker")])
+def test_schema_version_1_422_keeps_fastapis_body_location(
+    client: TestClient, body: dict[str, Any], field: str
+) -> None:
+    use(Factory())
+    response = client.post("/invocations", json=body)
+    assert response.status_code == 422
+    assert ["body", field] in [e["loc"] for e in response.json()["detail"]]
+
+
+def test_schema_version_1_never_touches_chat_memory(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken() -> Any:
+        raise RuntimeError("memory unavailable")
+
+    monkeypatch.setattr(api, "get_memory", broken)
+    api._memory.cache_clear()
+    use(Factory())
+    assert client.post("/invocations", json={"ticker": "NVDA", "question": "Revenue?"}).status_code == 200
+    api._memory.cache_clear()
+
+
+def test_chat_log_line_carries_no_message_text(client: TestClient, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger="app.api")
+    use(Factory())
+    app.dependency_overrides[chat_memory] = lambda: lambda: object()
+    client.post("/invocations", json=chat_body(message="NVIDIA secret question"))
+    assert "chat=" in caplog.text and "secret" not in caplog.text

@@ -12,21 +12,25 @@ Nothing identifying the user is sent to OpenRouter (spec concern 6).
 """
 
 import html
+import json
 import logging
 import re
 import threading
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AbstractContextManager, asynccontextmanager, contextmanager
+from functools import lru_cache
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, HTMLResponse
-from pydantic import BaseModel
+from fastapi import Body, Depends, FastAPI, HTTPException, Query
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.agent import Agent, ScopeError, check_scope
+from app.agent import Agent, ScopeError, check_message, check_scope
 from app.llm import ModelNotConfigured, ModelOutputError
+from app.memory import ChatMemory, get_memory
 from app.note import Note
 from app.store import DatabaseUnavailable, PageView, page_view
 
@@ -43,6 +47,16 @@ PageLookup = Callable[[str, int], PageView | None]
 class ResearchRequest(BaseModel):
     ticker: str
     question: str
+
+
+class ChatRequest(BaseModel):
+    """Schema version 2 (V1 chat spec R1, R2)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[2]
+    conversation_id: str = Field(min_length=33, max_length=100, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+    message: str
 
 
 @contextmanager
@@ -72,6 +86,16 @@ def page_lookup() -> PageLookup:
     return db_page
 
 
+@lru_cache(maxsize=1)
+def _memory() -> ChatMemory:
+    return get_memory()  # AgentCore Memory when MEMORY_ID is set, else process-local
+
+
+def chat_memory() -> Callable[[], ChatMemory]:
+    """The memory, made on first use: schema version 1 requests never touch it."""
+    return _memory
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     # In the background: /ping answers at once, and the check never blocks or stops startup (R11).
@@ -99,9 +123,80 @@ def research(body: ResearchRequest, factory: Annotated[AgentFactory, Depends(age
     return answer(body, factory, "research")
 
 
-@app.post("/invocations")
-def invocations(body: ResearchRequest, factory: Annotated[AgentFactory, Depends(agent_factory)]) -> Note:
-    return answer(body, factory, "invocations")
+@app.post("/invocations", response_model=None)
+def invocations(
+    body: Annotated[dict[str, Any], Body()],
+    factory: Annotated[AgentFactory, Depends(agent_factory)],
+    memory: Annotated[Callable[[], ChatMemory], Depends(chat_memory)],
+) -> Note | StreamingResponse:
+    """`schema_version: 2`: a chat turn as server-sent events (V1 chat). Otherwise schema version 1."""
+    version = body.get("schema_version", 1)
+    if type(version) is not int or version not in (1, 2):  # exactly the integer: not "1", 2.0 or true
+        raise HTTPException(422, "schema_version must be the integer 1 or 2")
+    if version == 2:
+        return chat(_parse(ChatRequest, body), factory, memory())
+    return answer(_parse(ResearchRequest, body), factory, "invocations")
+
+
+def _parse[M: BaseModel](model: type[M], body: dict[str, Any]) -> M:
+    try:
+        return model.model_validate(body)
+    except ValidationError as exc:
+        # FastAPI's own shape for body errors: each location starts with "body" (schema version 1 unchanged).
+        errors = [
+            {**e, "loc": ("body", *e["loc"])} for e in exc.errors(include_url=False, include_context=False)
+        ]
+        raise RequestValidationError(errors) from None
+
+
+CHAT_ERRORS: list[tuple[type[Exception], int, str]] = [
+    (ModelOutputError, 502, "The model returned output that could not be read."),
+    (ModelNotConfigured, 503, "The model is not configured on the server."),
+    (DatabaseUnavailable, 503, "The filings database is not reachable."),
+]
+
+
+def chat(body: ChatRequest, factory: AgentFactory, memory: ChatMemory) -> StreamingResponse:
+    """A chat turn streamed as SSE (R3, R4, R13). Invalid input is a 422 before the stream starts."""
+    try:
+        message = check_message(body.message)
+    except ScopeError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+    def events() -> Iterator[str]:
+        began, outcome, sent = time.monotonic(), "done", 0
+        try:
+            with factory() as agent:
+                for event in agent.chat_events(body.conversation_id, message, memory):
+                    sent += 1
+                    yield _sse(event)
+        except Exception as exc:
+            code, text = next(
+                ((c, t) for kind, c, t in CHAT_ERRORS if isinstance(exc, kind)),
+                (500, "The research run failed."),
+            )
+            if code == 500:
+                log.error("chat failed error=%s", type(exc).__name__)  # type only (R17)
+            outcome = f"error {code}"
+            yield _sse({"type": "error", "code": code, "message": text})
+        finally:
+            log.info(
+                "request path=invocations chat=%s outcome=%s events=%d seconds=%.1f",
+                body.conversation_id[:12],
+                outcome,
+                sent,
+                time.monotonic() - began,
+            )
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+def _sse(event: dict[str, Any]) -> str:
+    return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
 
 def answer(body: ResearchRequest, factory: AgentFactory, path: str) -> Note:

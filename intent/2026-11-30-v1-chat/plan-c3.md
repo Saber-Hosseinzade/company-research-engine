@@ -158,3 +158,20 @@ byte-identical.
 | R17 | chat-smoke + `make eval-v0` run here; the staging chat in the portfolio repo (recorded later) |
 | C2 carry-overs | chat-smoke turn 2 (role access); the write-after-`done` test; docs |
 | All | `make check`, `make typecheck`, `make test`, `make test-db`; `verifier` subagent |
+
+## Departures (2026-11-30, during the build, after the verifier)
+
+- **Schema version 1's 422 body keeps FastAPI's shape:** `/invocations` now parses the body itself, so
+  validation errors are re-raised with the `"body"` location prefix FastAPI used before. A test pins it.
+- **`schema_version` must be exactly the integer 1 or 2** (absent = 1). The string `"1"`, `2.0`, `true` and
+  `null` get 422; the contract doc says so.
+- **Chat memory is made on first use** (a provider dependency), so schema version 1 requests never touch it.
+- **`chat_stream` reads with `chunk_size=1`:** botocore's default 1,024-byte reads would hold the ~100-byte
+  events back, making the deployed first-event time look like buffering.
+- **Contract memory note:** a turn is remembered after `done`; a caller that disconnects right after `done`
+  may skip that write.
+- **The `done` event also carries `question`** (the standalone question answered, or the pending one), an
+  additive field useful to the UI.
+- **Added tests:** the 422 shape, strict `schema_version` values, lazy memory, write-after-`done` ordering,
+  the `X-Accel-Buffering` header, a chat log line with no text, the chunk size, `ClientError` →
+  `RemoteError`, and an unexpected clarify on an answer turn.

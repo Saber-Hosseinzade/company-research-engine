@@ -1,5 +1,6 @@
 """Offline tests for the agent graph: fake chat model and retriever, fixture pages (A10)."""
 
+import logging
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -289,3 +290,104 @@ def test_chat_message_out_of_bounds_is_rejected_before_memory(message: str) -> N
     with pytest.raises(ScopeError):
         a.chat_turn(CID, message, memory)
     assert chat.calls == [] and memory.history(CID).turns == ()
+
+
+# --- chat events (V1 chat spec R3, R5, R13; plan-c3) ---
+
+
+def events_of(a: Agent, message: str, memory: Any) -> list[dict[str, Any]]:
+    return list(a.chat_events(CID, message, memory))
+
+
+def types(events: list[dict[str, Any]]) -> list[str]:
+    return [e["type"] if e["type"] != "status" else f"status:{e['stage']}" for e in events]
+
+
+def test_answered_turn_streams_progress_then_checked_claims_then_done() -> None:
+    a, _, _ = agent([GOOD])
+    memory = InMemoryChatMemory()
+    events = events_of(a, "How much did AMD revenue grow in fiscal 2025?", memory)
+    assert types(events) == [
+        "status:resolving",
+        "status:planning",
+        "status:retrieving",
+        "status:drafting",
+        "status:checking",
+        "summary",
+        "claim",
+        "done",
+    ]
+    done = events[-1]
+    assert (done["status"], done["ticker"]) == ("answered", "AMD")
+    assert done["disclaimer"] and done["run"]["cost"] is not None
+    assert events[-2]["claim"]["text"] == "Revenue rose from 1,000 million to 1,234 million, up 23.4%."
+    assert all("AMD" in e["text"] or "Advanced Micro Devices" in e["text"] for e in events[1:3])
+    assert memory.history(CID).focus == "AMD"  # written after done
+
+
+def test_clarify_turn_streams_clarify_and_done_without_a_model_call() -> None:
+    a, chat, _ = agent([])
+    memory = InMemoryChatMemory()
+    events = events_of(a, "Compare Meta and Amazon", memory)
+    assert types(events) == ["status:resolving", "clarify", "done"]
+    assert events[-1]["status"] == "clarify" and events[-1]["ticker"] is None
+    assert chat.calls == []
+    assert memory.history(CID).pending == "Compare Meta and Amazon"
+
+
+def test_not_found_turn_has_no_claims() -> None:
+    a, _, _ = agent([Draft(status="not_found")])
+    events = events_of(a, "What is AMD's office address?", InMemoryChatMemory())
+    assert "claim" not in types(events)
+    assert events[-1]["status"] == "not_found"
+
+
+def test_a_redraft_streams_only_the_final_claims_after_the_last_check() -> None:
+    a, _, _ = agent([WRONG_PAGE, GOOD])
+    events = events_of(a, "How much did AMD revenue grow in fiscal 2025?", InMemoryChatMemory())
+    kinds = types(events)
+    assert kinds.count("status:drafting") == 2 and kinds.count("status:checking") == 2
+    last_check = len(kinds) - 1 - kinds[::-1].index("status:checking")
+    claims = [i for i, k in enumerate(kinds) if k == "claim"]
+    assert claims and min(claims) > last_check
+    assert [events[i]["claim"]["text"] for i in claims] == [
+        "Revenue rose from 1,000 million to 1,234 million, up 23.4%."
+    ]
+
+
+def test_a_graph_failure_stops_the_stream_before_done_and_writes_nothing() -> None:
+    a, _, _ = agent([ModelOutputError("bad")])
+    memory = InMemoryChatMemory()
+    seen: list[dict[str, Any]] = []
+    with pytest.raises(ModelOutputError):
+        for event in a.chat_events(CID, "What was AMD revenue?", memory):
+            seen.append(event)
+    assert "done" not in types(seen)
+    assert memory.history(CID).turns == ()
+
+
+class FailingMemory(InMemoryChatMemory):
+    def record(self, *args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("memory down: secret text")
+
+
+def test_a_failed_memory_write_after_done_is_logged_and_the_turn_stands(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.ERROR, logger="app.agent")
+    a, _, _ = agent([GOOD])
+    events = events_of(a, "How much did AMD revenue grow in fiscal 2025?", FailingMemory())
+    assert events[-1]["type"] == "done" and events[-1]["status"] == "answered"
+    assert "memory write failed" in caplog.text and "secret text" not in caplog.text
+
+
+def test_memory_is_written_only_after_done_is_sent() -> None:
+    a, _, _ = agent([GOOD])
+    memory = InMemoryChatMemory()
+    events = a.chat_events(CID, "How much did AMD revenue grow in fiscal 2025?", memory)
+    for event in events:
+        if event["type"] == "done":
+            assert memory.history(CID).turns == ()  # not yet: the caller already has done
+            break
+    assert list(events) == []
+    assert memory.history(CID).focus == "AMD"

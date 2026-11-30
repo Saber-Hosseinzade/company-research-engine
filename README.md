@@ -3,10 +3,12 @@
 Given a listed company and a question, returns a research note in which every claim and figure cites a
 page of a public filing. Citations and arithmetic are checked in code, never by the model.
 
-> **Status:** v0, local only. A single filings agent answers questions about NVDA, AMD, META, GOOG and
-> AMZN from their 10-K and 10-K/A filings since 2024, with citations checked in code. On a 50-question
-> golden set it accepted 0.850 and 0.900 of answerable questions over two runs (Haiku 5.5). The API has
-> no authentication and binds to localhost only.
+> **Status:** a single filings agent answers questions about NVDA, AMD, META, GOOG and AMZN from their
+> 10-K and 10-K/A filings since 2024, with citations checked in code. On a 50-question golden set it
+> accepted 0.850 and 0.900 of answerable questions locally over two runs, and 0.800 deployed on AgentCore
+> Runtime (Haiku 5.5). A chat mode (schema version 2: memory between messages, the company taken from the
+> message, progress streamed as server-sent events) is being added. The local API has no authentication
+> and binds to localhost only; the deployed agent takes IAM (SigV4) callers only.
 
 ## What it is not
 
@@ -38,6 +40,14 @@ is the same call under the name AgentCore Runtime uses). `make serve` runs the s
 with reload. Local Postgres is PostgreSQL 18 with pgvector.
 
 The model is configuration: `MODEL_ID` in `.env.local` (v0 builds only `MODEL_PROVIDER=openrouter`).
+
+### Chat (schema version 2)
+
+`/invocations` also answers a chat turn as server-sent events when the body is
+`{"schema_version": 2, "conversation_id": "<33+ characters>", "message": "..."}`. Locally, memory stays in
+the process; deployed, it is kept in AgentCore Memory for 30 days. Request, events and errors are in
+[docs/invoke-contract.md](docs/invoke-contract.md). Against the deployed agent, `make chat-smoke` runs a
+5-turn scripted conversation (follow-up, company switch, clarify).
 
 ## Deploy to AgentCore Runtime
 
