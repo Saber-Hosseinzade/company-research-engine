@@ -137,3 +137,13 @@ def test_a_short_new_question_replaces_the_pending_one(message: str) -> None:
 @pytest.mark.parametrize("reply", ["AMD's", "I mean AMD", "AMD then", "ok, AMD"])
 def test_filler_around_a_company_still_answers_the_pending_question(reply: str) -> None:
     assert resolve(reply, None, "Compare revenue") == Resolved("AMD", "Compare revenue")
+
+
+def test_a_company_reply_with_an_invalid_focus_answers_the_pending_question() -> None:
+    assert resolve("AMD", "TSLA", "Compare revenue") == Resolved("AMD", "Compare revenue")
+
+
+def test_two_companies_with_filler_after_a_clarify_clarify_again_and_keep_the_question() -> None:
+    result = resolve("AMD or NVIDIA", None, "Compare revenue")
+    assert isinstance(result, Clarify)
+    assert result.pending == "Compare revenue"

@@ -98,3 +98,6 @@ No change to `agent.py`, `api.py`, the infra or the contract doc in C1.
   plan says; the first draft hard-coded it.
 - **Added tests:** standalone GOOGL; lower-case `goog`, `googl`, `amzn` and "MeTa" rejected;
   company-only replies; a full new question replacing the pending one; no covered company keeping it.
+- **For C2 to settle (PR #26 second review):** a reply with no company after a clarify ("yes", "ok"), in a
+  conversation that has a focus, follows R7 and answers that reply for the focus company, dropping the
+  pending question. C2's plan decides whether such filler-only replies should re-clarify instead, with a test.
