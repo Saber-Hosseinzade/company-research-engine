@@ -14,7 +14,7 @@ kept in `app.memory`. `answer` (schema version 1) is unchanged.
 
 import logging
 import time
-from collections.abc import Generator, Iterator
+from collections.abc import Generator
 from dataclasses import dataclass
 from typing import Any, Literal, TypedDict
 
@@ -228,7 +228,9 @@ class Agent:
         ticker, question = check_scope(ticker, question)
         return _drain(self._steps(ticker, question, []))[0]
 
-    def chat_events(self, conversation_id: str, message: str, memory: ChatMemory) -> Iterator[dict[str, Any]]:
+    def chat_events(
+        self, conversation_id: str, message: str, memory: ChatMemory
+    ) -> Generator[dict[str, Any]]:
         """One chat turn as events (V1 chat spec R3, R5, R13): progress, then checked output, then `done`.
 
         Claims are sent only after validation and any re-draft. The turn is written to memory after `done`
