@@ -192,10 +192,18 @@ the `status` events cover the wait. Render all text as text, and allow only `htt
 
 ### Latency and cost
 
-Measured 2026-11-30 against the local container (warm, database awake): the first `status` event in
-0.2 s, `done` after 5–6 s for an answered turn, and 0.05 s for a clarify. Cost per answered turn as in
-schema version 1 (about $0.0012–0.0015); a clarify makes no model call. Deployed figures are added after
-the C3 deploy.
+Measured 2026-11-30 against the deployed agent with `make chat-smoke` (client side, through
+`InvokeAgentRuntime`, database awake):
+
+- the first turn of a new conversation: first `status` event at 2.6 s, `done` at 8.8 s;
+- later turns: first event at 0.2 s, `done` after 4–12 s for an answer, 0.3 s for a clarify.
+
+The first conversation after a new deploy, with the database paused, took 74.7 s, and its events arrived
+only at the end: about 44 s before the runtime received the request, then 30 s including the database
+resume. Allow `maxDuration` of at least 120 s and show a waiting state until the first event.
+
+Cost per answered turn is about $0.0013–0.0020; a clarify makes no model call. Locally (warm): first
+event 0.2 s, `done` after 5–6 s.
 
 ## Versioning
 
