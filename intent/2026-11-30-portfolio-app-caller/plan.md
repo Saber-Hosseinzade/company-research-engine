@@ -116,7 +116,15 @@ contract. The spec (R1–R14) is accepted. No model, prompt or retrieval change.
 | R9 | Validator test: url from CIK, accession and document; draft with `url` fails the schema; `page_view` uses the same helper (test_api page test) |
 | R10 | Note test: `schema_version == "1"` in the JSON |
 | R11 | Doc review in the PR; it greps clean of 12-digit account IDs and the team and project names |
-| R12 | `make caller-check` output: InvokeAgentRuntime allowed, the 6 others implicitDeny |
+| R12 | `make caller-check` output: InvokeAgentRuntime allowed, the 6 others implicitDeny. The simulation passes `aws:RequestedRegion` (eu-central-1): without it, SCP 2's region lock shows as explicitDeny (found at deploy, 2026-11-30) |
 | R13 | Two `make invoke` timings (cold and warm) recorded |
 | R14 | Portfolio staging call (after its build), recorded later |
 | All | `make check`, `make typecheck`, `make test`, `make test-db`; `verifier` subagent |
+
+## Departures (2026-11-30, during the build)
+
+- SCP 2 `OnlyVercelOidcProvider` is pinned to the one Vercel team provider, not `oidc.vercel.com/*` (user question:
+  an intruder with admin could otherwise trust their own Vercel team). Checker: 80 must-deny, problems=0.
+- `caller-check` passes the region context (see R12 above).
+- Contract errors: a non-200 status reaches the caller as a `RuntimeClientError` naming the status, without the body
+  (measured for 422); `docs/invoke-contract.md` says so.

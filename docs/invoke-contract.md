@@ -92,6 +92,11 @@ links.
 
 ## Errors
 
+A non-200 answer from the agent does not come back as a response: `InvokeAgentRuntime` throws a
+`RuntimeClientError` whose message carries the status, for example
+`Received error (422) from runtime. Please check your CloudWatch logs for more information.` (measured
+2026-11-30 for 422). The error body is not passed through, so read the status from that message.
+
 | Status | Meaning | Caller action |
 | --- | --- | --- |
 | 422 | Out of scope: unknown ticker, empty question or one over 1,000 characters | Show "not covered". Don't retry |
@@ -99,17 +104,23 @@ links.
 | 503 | Model or filings database not reachable (also after 60 s waiting for the database to resume) | Retry once after a few seconds |
 | 500 | Other failure | Offer a retry |
 
-The error body is `{"detail": "<short message>"}`, with no model or filing text. AWS-side failures
-(throttling, access denied, validation) come back as SDK errors, not as these statuses.
+Other AWS-side failures (throttling, access denied, validation) are other SDK error types.
 
 ## Latency and cost
 
-Measured 2026-11-29 with `make invoke` (database awake, new session): 13–14 s wall, of which the agent
-took 9 s. After the database has paused (5 minutes idle), the first request waits for it to resume; this
-was not yet measured end to end. Allow a function `maxDuration` of at least 120 s.
+Measured 2026-11-30 with `make invoke` from the dev container (client wall time, NVDA revenue question):
 
-About $0.0014 of model and embedding spend per question, plus AgentCore and Aurora time. Guard against
-duplicate submits: each request is a paid run.
+- cold: 36.1 s. The database had been paused since the day before, and this was the first request to a
+  new runtime version; the agent itself took 29 s.
+- warm: 11.1 s, of which the agent took 8 s (13–14 s on 2026-11-29).
+
+The database pauses after 5 minutes idle, so the first question after a quiet spell is the slow one. The
+service waits up to 60 s for the database to resume before answering 503, so allow a function
+`maxDuration` of at least 120 s and show progress while waiting.
+
+About $0.0014–0.0015 of model and embedding spend per question (measured), plus AgentCore and Aurora
+time. An out-of-scope request costs no model spend. Guard against duplicate submits: each request is a
+paid run.
 
 ## Versioning
 

@@ -130,6 +130,7 @@ caller-check:  ## Simulate the portfolio caller role: InvokeAgentRuntime allowed
 	$(AWS_ENV) aws iam simulate-principal-policy --policy-source-arn "$(call output,CallerRoleArn)" \
 		--action-names bedrock-agentcore:InvokeAgentRuntime $(CALLER_DENIED) \
 		--resource-arns "$(call output,RuntimeArn)" \
+		--context-entries "ContextKeyName=aws:RequestedRegion,ContextKeyValues=eu-central-1,ContextKeyType=string" \
 		--query 'EvaluationResults[].[EvalActionName,EvalDecision]' --output table
 
 db-copy:  ## Copy filings, pages and window chunks from local Postgres to Aurora (ARGS=--replace)
