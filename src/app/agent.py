@@ -16,7 +16,7 @@ from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from app.draft import Draft
-from app.edgar import TICKERS
+from app.edgar import ALIASES, TICKERS
 from app.llm import ChatModel, ModelOutputError
 from app.note import Note, RunMeta
 from app.policy import DISCLAIMER
@@ -55,6 +55,7 @@ class State(TypedDict, total=False):
 
 def check_scope(ticker: str, question: str) -> tuple[str, str]:
     ticker = ticker.strip().upper()
+    ticker = ALIASES.get(ticker, ticker)
     if ticker not in TICKERS:
         raise ScopeError(f"ticker must be one of {', '.join(TICKERS)}")
     question = question.strip()

@@ -119,3 +119,8 @@ def test_main_stops_without_user_agent(
     monkeypatch.setattr(edgar, "get_settings", lambda: Settings(_env_file=None))
     assert edgar.main() == 2
     assert "SEC_USER_AGENT is not set" in capsys.readouterr().err
+
+
+def test_filing_url_is_the_edgar_document_url() -> None:
+    url = edgar.filing_url(1045810, "0001045810-26-000010", "nvda.htm")
+    assert url == "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000010/nvda.htm"

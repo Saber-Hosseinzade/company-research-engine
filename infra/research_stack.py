@@ -32,8 +32,12 @@ class ResearchStack(Stack):  # type: ignore[misc]  # aws_cdk is not analysed (py
         owner: str,
         model_id: str,
         embedding_model_id: str,
+        vercel_team: str | None = None,
+        vercel_project: str | None = None,
         **kwargs: Any,
     ) -> None:
+        if bool(vercel_team) != bool(vercel_project):
+            raise ValueError("Set both the Vercel team and project, or neither (portfolio caller R4).")
         super().__init__(scope, construct_id, **kwargs)
         Tags.of(self).add("owner", owner)  # from context or the environment, never the repo (R14)
         Tags.of(self).add("project", PROJECT)
@@ -147,7 +151,46 @@ class ResearchStack(Stack):  # type: ignore[misc]  # aws_cdk is not analysed (py
         # creating, so the stack cannot own it (AlreadyExists). `make deploy` sets its 30-day retention and
         # `make destroy-logs` removes it.
 
+        if vercel_team and vercel_project:
+            self._add_caller(runtime.agent_runtime_arn, vercel_team, vercel_project)
+
         CfnOutput(self, "RuntimeArn", value=runtime.agent_runtime_arn)
         CfnOutput(self, "ClusterArn", value=cluster.cluster_arn)
         CfnOutput(self, "ClusterSecretArn", value=cluster.secret.secret_arn)
         CfnOutput(self, "AppSecretArn", value=app_secret.secret_arn)
+
+    def _add_caller(self, runtime_arn: str, team: str, project: str) -> None:
+        """The portfolio app's Vercel functions may invoke this runtime only (portfolio caller R1-R3).
+
+        Team issuer mode with the default audience; the token's `sub` must be exactly production or preview of
+        one project (development tokens and other projects are refused). The names come from deploy inputs,
+        never the repo (R4).
+        """
+        issuer = f"oidc.vercel.com/{team}"
+        audience = f"https://vercel.com/{team}"
+        # Native CloudFormation resource: no custom-resource Lambda (SCP 1 allows no Lambda).
+        provider = iam.OidcProviderNative(self, "VercelOidc", url=f"https://{issuer}", client_ids=[audience])
+        subject = f"owner:{team}:project:{project}:environment:"
+        role = iam.Role(
+            self,
+            "CallerRole",
+            assumed_by=iam.FederatedPrincipal(
+                provider.oidc_provider_arn,
+                conditions={
+                    "StringEquals": {
+                        f"{issuer}:aud": audience,
+                        f"{issuer}:sub": [f"{subject}production", f"{subject}preview"],
+                    }
+                },
+                assume_role_action="sts:AssumeRoleWithWebIdentity",
+            ),
+            max_session_duration=Duration.hours(1),
+            description="Portfolio app (Vercel OIDC): invoke the filings agent only",
+        )
+        role.add_to_policy(
+            iam.PolicyStatement(
+                actions=["bedrock-agentcore:InvokeAgentRuntime"],
+                resources=[runtime_arn, f"{runtime_arn}/runtime-endpoint/*"],
+            )
+        )
+        CfnOutput(self, "CallerRoleArn", value=role.role_arn)

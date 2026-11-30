@@ -206,3 +206,11 @@ def test_startup_starts_the_supabase_check(monkeypatch: pytest.MonkeyPatch) -> N
     with TestClient(app) as started:  # runs the lifespan
         assert started.get("/ping").status_code == 200
     assert ran.wait(timeout=5)
+
+
+@ROUTES
+def test_googl_is_accepted_as_an_alias(client: TestClient, route: str) -> None:
+    factory = Factory()
+    use(factory)
+    response = client.post(route, json={"ticker": "GOOGL", "question": "How did revenue change?"})
+    assert response.status_code == 200

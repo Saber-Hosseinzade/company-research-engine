@@ -268,3 +268,19 @@ def test_negative_input_in_brackets_computes(sources: FileSources) -> None:
     one_page._filings = sources._filings  # reuse filing info; page text below
     one_page._pages = {(ORIGINAL, 5): page}
     assert validate_claim(c, "AMD", one_page).text == "Change 2,200."
+
+
+def test_citation_url_is_built_in_code_from_the_filing(sources: FileSources) -> None:
+    out = validate_claim(claim("Revenue was {f2} million.", [F2]), "AMD", sources)
+    assert out.citations[0].url == "https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/doc.htm"
+
+
+def test_a_draft_cannot_supply_a_citation_url() -> None:
+    with pytest.raises(ValueError):
+        claim("Revenue was 1,234 million.", url="https://evil.example/")
+
+
+def test_note_carries_schema_version(sources: FileSources) -> None:
+    note = validate(Draft(summary="", claims=[claim("Revenue was {f2} million.", [F2])]), "AMD", sources)
+    assert note.schema_version == "1"
+    assert '"schema_version":"1"' in note.model_dump_json()

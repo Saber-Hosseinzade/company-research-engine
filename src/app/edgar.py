@@ -20,6 +20,7 @@ from app.config import get_settings
 log = logging.getLogger(__name__)
 
 TICKERS = ("NVDA", "AMD", "META", "GOOG", "AMZN")
+ALIASES = {"GOOGL": "GOOG"}  # one filer, two share classes (portfolio caller spec R8)
 FORMS = frozenset({"10-K", "10-K/A"})
 FIRST_FILING_DATE = date(2024, 1, 1)
 DATA_DIR = Path("data")
@@ -136,6 +137,11 @@ class EdgarToolsSource:
         if not html:
             raise RuntimeError(f"no HTML primary document for {record.accession}")
         return str(html)
+
+
+def filing_url(cik: int, accession: str, document: str) -> str:
+    """The filing's primary document on EDGAR (portfolio caller spec R9)."""
+    return f"https://www.sec.gov/Archives/edgar/data/{cik}/{accession.replace('-', '')}/{document}"
 
 
 def main() -> int:
