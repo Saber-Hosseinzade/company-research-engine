@@ -83,3 +83,16 @@ No change to `agent.py`, `api.py`, the infra or the contract doc in C1.
 | R7 | resolve cases: one, several, none with focus, none without focus, outside company, invalid focus |
 | R8 | pending + one company → pending question answered; pending + two → clarify again |
 | All | `make check`, `make typecheck`, `make test`; `verifier` subagent |
+
+## Departures (2026-11-30, during the build, after the verifier)
+
+- **A pending question is answered only by a company-only reply.** A reply counts when, after removing the
+  company names, at most 3 words remain ("NVIDIA", "for AMD please"). A full new question naming a company
+  replaces the pending one. The plan's rule 1 would have answered the old question instead ("What was AMD's
+  revenue in fiscal 2025?" after a clarify answered "Compare revenue" for AMD).
+- **A reply with no covered company and no focus keeps the pending question** and clarifies again, as the
+  several-companies case already did. The plan's rule 5 would have replaced it with the reply.
+- **GOOGL comes from `edgar.ALIASES`** (symbol patterns are built from the ticker and its aliases), as the
+  plan says; the first draft hard-coded it.
+- **Added tests:** standalone GOOGL; lower-case `goog`, `googl`, `amzn` and "MeTa" rejected;
+  company-only replies; a full new question replacing the pending one; no covered company keeping it.
