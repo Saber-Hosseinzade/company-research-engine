@@ -84,15 +84,17 @@ C3, streaming and deploy:
     `ListEvents` (`Get*`/`List*` already allowed).
   - SCP 2 keeps `bedrock:*` denied, so memory strategies could not call models even if added by mistake.
   - Checker cases for these, problems=0.
-- R15. `make chat-smoke` runs a scripted conversation against the deployed runtime and fails on any wrong
-  `done.status` or `done.ticker`:
-  - "What was NVIDIA's total revenue in fiscal 2026?" → answered, NVDA;
-  - "And the year before?" → answered, NVDA;
-  - "What about AMD?" → answered, AMD;
+- R15. `make chat-smoke` runs a scripted conversation against the deployed runtime. It fails on a wrong
+  `done.ticker`, a missing or unexpected `clarify`, or an `error` event:
+  - "What was NVIDIA's total revenue in fiscal 2026?" → NVDA;
+  - "And the year before?" → NVDA;
+  - "What about AMD?" → AMD;
   - "Compare Meta and Amazon" → clarify;
-  - "Meta" → answered, META.
+  - "Meta" → META.
 
-  It records time to the first event and to `done` for each turn, and the cost.
+  On the answer turns, `answered` and `not_found` both pass and the actual status is recorded: answer
+  quality is out of scope for V1. It records time to the first event and to `done` for each turn, and the
+  cost. Amended 2026-11-30 in C3's plan (was: `answered` required).
 - R16. `docs/invoke-contract.md` gains a "Schema version 2 (chat)" section: request, events, errors,
   `conversation_id` rules, measured latency. Schema version 1 stays as documented.
 - R17. Done means:
@@ -106,7 +108,8 @@ C3, streaming and deploy:
 **Flow (schema version 2):**
 1. Caller (Vercel route) → `InvokeAgentRuntime` with `runtimeSessionId = conversation_id`.
 2. `/invocations` sees `schema_version: 2` and returns a `StreamingResponse` (`text/event-stream`).
-3. `Agent.chat_turn(conversation_id, message)` yields events: memory read → resolve company (code) →
+3. `Agent.chat_events(conversation_id, message, memory)` yields events (amended in C3; `chat_turn` collects
+   them): memory read → resolve company (code) →
    clarify or run the graph → per-node `status` events → validated `summary` and `claim`s → `done` → memory
    write.
 4. AgentCore passes the SSE stream through (HTTP contract: "JSON/SSE output"). A container error before
@@ -125,7 +128,8 @@ last 6 events are read; older turns stay stored until expiry, unused.
 - New `app.company` (name table, `resolve`).
 - New `app.memory`: a `ChatMemory` protocol, a boto3 `bedrock-agentcore` client implementation, and an
   in-memory fake for tests and local runs.
-- `app.agent`: `chat_turn`, plus the plan prompt with history (only when there is history).
+- `app.agent`: `chat_events` (and `chat_turn`, which collects them), plus the plan prompt with history (only
+  when there is history).
 - `app.api`: body dispatch and the SSE response.
 - `app.runtime_client`: a streaming reader and `make chat-smoke`.
 

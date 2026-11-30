@@ -3,7 +3,7 @@
 PROFILE ?= folio-sandbox
 
 .PHONY: help sso-login sso-whoami install hooks test cov lint fmt typecheck check evals tests-unlock db-up db-down fetch m0-report pages golden-check ingest test-db chunk embed eval-retrieval eval-v0 serve up \
-	synth bootstrap deploy log-retention destroy destroy-logs invoke caller-check memory-check db-copy outputs golden-check-aurora
+	synth bootstrap deploy log-retention destroy destroy-logs invoke chat-smoke caller-check memory-check db-copy outputs golden-check-aurora
 
 help:  ## List the targets
 	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-12s %s\n", $$1, $$2}'
@@ -122,6 +122,9 @@ outputs:  ## Show the deployed stack's outputs (runtime and cluster ARNs)
 
 invoke:  ## Ask the deployed agent one question (TICKER=NVDA Q="...")
 	$(AWS_ENV) uv run python -m app.runtime_client --runtime-arn "$(call output,RuntimeArn)" "$(TICKER)" "$(Q)"
+
+chat-smoke:  ## Run the scripted 5-turn chat against the deployed agent (V1 chat; about $0.01)
+	$(AWS_ENV) uv run python -m app.runtime_client --runtime-arn "$(call output,RuntimeArn)" --chat-smoke
 
 CALLER_DENIED = bedrock-agentcore:StopRuntimeSession bedrock-agentcore:UpdateAgentRuntime rds-data:ExecuteStatement \
 	secretsmanager:GetSecretValue s3:ListAllMyBuckets iam:CreateRole

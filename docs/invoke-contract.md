@@ -123,6 +123,88 @@ About $0.0014–0.0015 of model and embedding spend per question (measured), plu
 time. An out-of-scope request costs no model spend. Guard against duplicate submits: each request is a
 paid run.
 
+## Schema version 2: chat
+
+A conversation with memory between calls; the company comes from the message, not a ticker field. Same
+access as above (the caller role, `InvokeAgentRuntime`). Requirement IDs refer to
+`intent/2026-11-30-v1-chat/spec.md`.
+
+### Request
+
+| Parameter | Value |
+| --- | --- |
+| `runtimeSessionId` | the `conversation_id` below, so a conversation stays on one warm runtime session |
+| `contentType` | `application/json` |
+| `accept` | `text/event-stream` |
+| `payload` | `{"schema_version": 2, "conversation_id": "...", "message": "..."}` |
+
+`schema_version` in a request is the integer `2` (or `1`, or absent, for a single question). Anything else,
+such as the string `"1"`, `2.0` or `true`, is rejected with 422. In responses, a note's `schema_version` is
+the string `"1"`.
+
+- `conversation_id`: created by the caller, one per chat. 33–100 characters of letters, digits, `-` and
+  `_`, starting with a letter or digit; use at least 128 random bits (for example `"chat-" +` a UUID's 32
+  hex characters). It must carry no user identity. Anyone with the caller role and this ID can continue
+  the conversation, so treat it as a secret.
+- `message`: 1–1,000 characters after trimming. Name the company in the message ("NVIDIA", "Alphabet",
+  "AMZN"); without one, the conversation's last company is used. One company per message.
+- Send one message at a time per conversation; wait for `done` (or `error`) before the next.
+
+### Response: server-sent events
+
+The body is `text/event-stream`. Each event is one line `data: <JSON>` followed by a blank line, with a
+`type` field. Order:
+
+1. `status` events as the agent works: `{"type": "status", "stage": "...", "text": "..."}`, where `stage`
+   is `resolving`, `planning`, `retrieving`, `drafting` or `checking` (`drafting` and `checking` repeat
+   when the answer is re-drafted). `text` is a short progress line to show as is.
+2. Then either:
+   - `{"type": "clarify", "text": "..."}`: the agent needs the company (none named and none earlier, or
+     more than one named). The text is fixed and lists the covered companies. Reply with the company
+     ("NVIDIA") and the pending question is answered; or
+   - `{"type": "summary", "text": "..."}` (optional), then one `{"type": "claim", "claim": {...}}` per
+     claim. A claim has the same shape as in schema version 1 (text, citations with `url`, figures).
+3. `{"type": "done", "status": "answered" | "not_found" | "clarify", "ticker": "NVDA" | null,
+   "question": "...", "disclaimer": "...", "dropped": {...}, "run": {...} | null}`. It is always the last
+   event of a successful turn. `question` is the question that was answered: a follow-up such as "and the
+   year before?" comes back rewritten ("What was NVIDIA's total revenue in fiscal 2025?"). Show the
+   `disclaimer` with every answer.
+
+Every claim and the summary are sent only after code has checked them against the filing pages, and after
+any re-draft, so nothing sent is ever withdrawn. Claims therefore arrive together at the end of the turn;
+the `status` events cover the wait. Render all text as text, and allow only `https://www.sec.gov/` links.
+
+### Errors
+
+- Invalid input (bad `conversation_id`, empty or too long `message`, unknown `schema_version`, extra
+  fields) is rejected before the stream starts: `RuntimeClientError` with status 422, as in schema version 1.
+- A failure after the stream has started is one event, `{"type": "error", "code": 502 | 503 | 500,
+  "message": "..."}`, and then the stream ends. The codes mean the same as in schema version 1. Nothing is
+  remembered for that turn; the user can send the message again.
+
+### Memory
+
+- The agent keeps each conversation's turns for 30 days (AgentCore Memory, short-term only) and uses the
+  last 3 turns to resolve the company and rewrite follow-ups.
+- A turn is remembered right after `done` is sent, also when the caller closes the stream at that point.
+  If the write fails, the answer stands but the next message won't see that turn.
+- Nothing about the user is stored: only the conversation ID, the messages and the answers.
+
+### Latency and cost
+
+Measured 2026-11-30 against the deployed agent with `make chat-smoke` (client side, through
+`InvokeAgentRuntime`, database awake):
+
+- the first turn of a new conversation: first `status` event at 2.6 s, `done` at 8.8 s;
+- later turns: first event at 0.2 s, `done` after 4–12 s for an answer, 0.3 s for a clarify.
+
+The first conversation after a new deploy, with the database paused, took 74.7 s, and its events arrived
+only at the end: about 44 s before the runtime received the request, then 30 s including the database
+resume. Allow `maxDuration` of at least 120 s and show a waiting state until the first event.
+
+Cost per answered turn is about $0.0013–0.0020; a clarify makes no model call. Locally (warm): first
+event 0.2 s, `done` after 5–6 s.
+
 ## Versioning
 
 `schema_version` changes only for a breaking change: a field removed or renamed, or its meaning changed.

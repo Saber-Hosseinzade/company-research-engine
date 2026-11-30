@@ -14,6 +14,7 @@ kept in `app.memory`. `answer` (schema version 1) is unchanged.
 
 import logging
 import time
+from collections.abc import Generator
 from dataclasses import dataclass
 from typing import Any, Literal, TypedDict
 
@@ -24,7 +25,7 @@ from app.draft import Draft
 from app.edgar import ALIASES, TICKERS
 from app.llm import ChatModel, ModelOutputError
 from app.memory import ChatMemory
-from app.note import Note, RunMeta
+from app.note import Claim, Note, RunMeta
 from app.policy import DISCLAIMER
 from app.prompts import (
     CHAT_PLAN_SYSTEM,
@@ -34,6 +35,7 @@ from app.prompts import (
     ChatPlan,
     QueryPlan,
     chat_plan_user,
+    company,
     draft_user,
     plan_user,
     retry_feedback,
@@ -74,6 +76,50 @@ def check_scope(ticker: str, question: str) -> tuple[str, str]:
     if len(question) > MAX_QUESTION_CHARS:
         raise ScopeError(f"question is longer than {MAX_QUESTION_CHARS} characters")
     return ticker, question
+
+
+NEXT_STAGE = {"plan_queries": "retrieving", "retrieve": "drafting", "draft": "checking"}
+
+
+def _status(stage: str, text: str) -> dict[str, Any]:
+    return {"type": "status", "stage": stage, "text": text}
+
+
+def _done(status: str, ticker: str | None, question: str, note: Note | None) -> dict[str, Any]:
+    return {
+        "type": "done",
+        "status": status,
+        "ticker": ticker,
+        "question": question,
+        "disclaimer": note.disclaimer if note else "",
+        "dropped": dict(note.dropped) if note else {},
+        "run": note.run.model_dump() if note and note.run else None,
+    }
+
+
+def _record(
+    memory: ChatMemory,
+    conversation_id: str,
+    message: str,
+    said: str,
+    ticker: str | None,
+    status: str,
+    pending: str | None,
+) -> None:
+    """Write the turn after `done`: a failure is logged without text, and the turn stands (plan-c3)."""
+    try:
+        memory.record(conversation_id, message, said, ticker=ticker, status=status, pending=pending)
+    except Exception as exc:
+        log.error("memory write failed conversation=%s error=%s", conversation_id[:12], type(exc).__name__)
+
+
+def _drain(steps: Generator[str, None, tuple[Note, str]]) -> tuple[Note, str]:
+    while True:
+        try:
+            next(steps)
+        except StopIteration as stop:
+            result: tuple[Note, str] = stop.value
+            return result
 
 
 @dataclass(frozen=True)
@@ -180,39 +226,76 @@ class Agent:
 
     def answer(self, ticker: str, question: str) -> Note:
         ticker, question = check_scope(ticker, question)
-        return self._run(ticker, question, [])[0]
+        return _drain(self._steps(ticker, question, []))[0]
 
-    def chat_turn(self, conversation_id: str, message: str, memory: ChatMemory) -> ChatTurn:
-        """One chat turn (V1 chat spec R7, R8, R10, R11). A failure raises and records nothing."""
+    def chat_events(
+        self, conversation_id: str, message: str, memory: ChatMemory
+    ) -> Generator[dict[str, Any]]:
+        """One chat turn as events (V1 chat spec R3, R5, R13): progress, then checked output, then `done`.
+
+        Claims are sent only after validation and any re-draft. The turn is written to memory after `done`
+        (a failed write is logged; the turn stands). A failure before `done` raises and writes nothing.
+        """
         message = check_message(message)
+        yield _status("resolving", "Reading the conversation")
         history = memory.history(conversation_id)
         resolved = resolve(message, history.focus, history.pending)
         if isinstance(resolved, Clarify):
-            memory.record(
-                conversation_id,
-                message,
-                resolved.text,
-                ticker=None,
-                status="clarify",
-                pending=resolved.pending,
-            )
-            return ChatTurn("clarify", None, resolved.pending, clarify_text=resolved.text)
-        note, question = self._run(resolved.ticker, resolved.question, list(history.turns))
-        said = (
-            [note.summary, *(c.text for c in note.claims)] if note.status == "answered" else [NOT_FOUND_TEXT]
-        )
-        memory.record(
-            conversation_id,
-            message,
-            "\n".join(t for t in said if t),
-            ticker=resolved.ticker,
-            status=note.status,
-            pending=None,
-        )
-        return ChatTurn(note.status, resolved.ticker, question, note=note)
+            yield {"type": "clarify", "text": resolved.text}
+            try:
+                yield _done("clarify", None, resolved.pending, None)
+            finally:  # also when the caller closes the stream right after done
+                _record(memory, conversation_id, message, resolved.text, None, "clarify", resolved.pending)
+            return
+        name = company(resolved.ticker)
+        texts = {
+            "planning": f"Planning the search in {name}'s 10-K filings",
+            "retrieving": f"Finding {name}'s 10-K pages",
+            "drafting": "Drafting the answer from the cited pages",
+            "checking": "Checking every citation and figure against the filings",
+        }
+        yield _status("planning", texts["planning"])
+        steps = self._steps(resolved.ticker, resolved.question, list(history.turns))
+        while True:
+            try:
+                stage = next(steps)
+            except StopIteration as stop:
+                note, question = stop.value
+                break
+            yield _status(stage, texts[stage])
+        if note.summary:
+            yield {"type": "summary", "text": note.summary}
+        for claim in note.claims:
+            yield {"type": "claim", "claim": claim.model_dump()}
+        said = [note.summary, *(c.text for c in note.claims)] if note.status == "answered" else []
+        text = "\n".join(t for t in said if t) or NOT_FOUND_TEXT
+        try:
+            yield _done(note.status, resolved.ticker, question, note)
+        finally:  # also when the caller closes the stream right after done
+            _record(memory, conversation_id, message, text, resolved.ticker, note.status, None)
 
-    def _run(self, ticker: str, question: str, history: list[tuple[str, str]]) -> tuple[Note, str]:
-        """Run the graph; the question it answered (rewritten when there is history)."""
+    def chat_turn(self, conversation_id: str, message: str, memory: ChatMemory) -> ChatTurn:
+        """One chat turn, collected (V1 chat spec R7, R8, R10, R11). A failure raises and records nothing."""
+        events = list(self.chat_events(conversation_id, message, memory))
+        done = events[-1]
+        if done["status"] == "clarify":
+            text = next(e["text"] for e in events if e["type"] == "clarify")
+            return ChatTurn("clarify", None, done["question"], clarify_text=text)
+        note = Note(
+            status=done["status"],
+            summary=next((e["text"] for e in events if e["type"] == "summary"), ""),
+            claims=[Claim.model_validate(e["claim"]) for e in events if e["type"] == "claim"],
+            disclaimer=done["disclaimer"],
+            dropped=done["dropped"],
+            run=RunMeta.model_validate(done["run"]) if done["run"] else None,
+        )
+        return ChatTurn(done["status"], done["ticker"], done["question"], note=note)
+
+    def _steps(
+        self, ticker: str, question: str, history: list[tuple[str, str]]
+    ) -> Generator[str, None, tuple[Note, str]]:
+        """Run the graph, yielding the next stage as nodes finish; return the note and the question answered
+        (rewritten when there is history)."""
         began = time.monotonic()
         before = (self.chat.usage.prompt_tokens, self.chat.usage.completion_tokens, self.chat.usage.cost)
         retries_before = self.chat.usage.parse_retries
@@ -221,7 +304,15 @@ class Agent:
         start: State = {"ticker": ticker, "question": question}
         if history:
             start["history"] = history
-        state: State = self._graph.invoke(start)  # type: ignore[assignment]
+        state: dict[str, Any] = dict(start)
+        for chunk in self._graph.stream(start, stream_mode="updates"):
+            for node, update in chunk.items():
+                state.update(update or {})
+                if node in NEXT_STAGE:
+                    yield NEXT_STAGE[node]
+                elif node == "validate" and state.get("feedback"):
+                    yield "drafting"  # a re-draft
+
         note = state.get("note") or Note(status="not_found", disclaimer=DISCLAIMER)
         note.run = RunMeta(
             model=self.chat.model,

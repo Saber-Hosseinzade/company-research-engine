@@ -2,11 +2,14 @@
 
 `RuntimeAnswerer` is the eval's remote answerer: one runtime session per eval run, each reply parsed as
 `Note` (S11: a reply that is not a valid note is an error, never trusted). `make invoke` uses `main`.
+`chat_stream` sends a schema version 2 chat turn and reads its server-sent events; `make chat-smoke` runs the
+V1 chat spec R15 script against the deployed agent.
 """
 
 import json
 import time
 import uuid
+from dataclasses import dataclass
 from typing import Any
 
 from app.eval_v0 import AnswerResult
@@ -54,6 +57,98 @@ class RuntimeAnswerer:
         return AnswerResult(note, retrieved=note.run.retrieved if note.run else [])
 
 
+@dataclass
+class ChatResult:
+    events: list[dict[str, Any]]
+    first_event_seconds: float
+    done_seconds: float
+
+
+def chat_stream(client: Any, runtime_arn: str, conversation_id: str, message: str) -> ChatResult:
+    """One schema version 2 turn (V1 chat spec R1-R3); the runtime session is the conversation."""
+    from botocore.exceptions import ClientError
+
+    began = time.monotonic()
+    payload = {"schema_version": 2, "conversation_id": conversation_id, "message": message}
+    try:
+        response = client.invoke_agent_runtime(
+            agentRuntimeArn=runtime_arn,
+            runtimeSessionId=conversation_id,
+            payload=json.dumps(payload).encode(),
+            contentType="application/json",
+            accept="text/event-stream",
+        )
+    except ClientError as exc:  # a container 4xx/5xx arrives as RuntimeClientError (measured for 422)
+        raise RemoteError(f"runtime error: {exc.response.get('Error', {}).get('Code', 'unknown')}") from None
+    status = int(response.get("statusCode", 200))
+    if status != 200:
+        raise RemoteError(f"runtime answered HTTP {status}")
+    events: list[dict[str, Any]] = []
+    first = done = 0.0
+    # chunk_size=1: botocore's default (1,024 bytes) would hold small events back until 1 KB had arrived.
+    for line in response["response"].iter_lines(chunk_size=1):
+        text = line.decode() if isinstance(line, bytes) else line
+        if not text.startswith("data:"):
+            continue  # blank separators and keep-alives
+        events.append(json.loads(text.removeprefix("data:").strip()))
+        now = time.monotonic() - began
+        first = first or now
+        if events[-1].get("type") in ("done", "error"):
+            done = now
+    return ChatResult(events, first, done or time.monotonic() - began)
+
+
+# V1 chat spec R15: a follow-up that needs memory, a company switch, a clarify and its answer.
+SMOKE_TURNS: list[tuple[str, str]] = [
+    ("What was NVIDIA's total revenue in fiscal 2026?", "NVDA"),
+    ("And the year before?", "NVDA"),
+    ("What about AMD?", "AMD"),
+    ("Compare Meta and Amazon", "clarify"),
+    ("Meta", "META"),
+]
+
+
+def check_turn(events: list[dict[str, Any]], expected: str) -> str | None:
+    """None when the turn is right; otherwise what is wrong. Answered and not_found both pass (R15)."""
+    errors = [e for e in events if e.get("type") == "error"]
+    if errors:
+        return f"error event {errors[0].get('code')}"
+    done = next((e for e in events if e.get("type") == "done"), None)
+    if done is None:
+        return "no done event"
+    if expected == "clarify":
+        return None if done.get("status") == "clarify" else f"expected clarify, got {done.get('status')}"
+    if done.get("status") == "clarify":
+        return f"unexpected clarify (expected {expected})"
+    return None if done.get("ticker") == expected else f"ticker {done.get('ticker')}, expected {expected}"
+
+
+def chat_smoke(client: Any, runtime_arn: str) -> int:
+    conversation = session_id("smoke")
+    failures = 0
+    total_cost = 0.0
+    for i, (message, expected) in enumerate(SMOKE_TURNS, 1):
+        result = chat_stream(client, runtime_arn, conversation, message)
+        done = next((e for e in result.events if e.get("type") == "done"), {})
+        cost = float((done.get("run") or {}).get("cost") or 0.0)
+        total_cost += cost
+        problem = check_turn(result.events, expected)
+        failures += problem is not None
+        claims = sum(e.get("type") == "claim" for e in result.events)
+        verdict = "OK" if problem is None else f"FAIL: {problem}"
+        statuses = sum(e.get("type") == "status" for e in result.events)
+        print(
+            f"turn={i} expected={expected} status={done.get('status')} ticker={done.get('ticker')} "
+            f"claims={claims} status_events={statuses} first_event={result.first_event_seconds:.1f}s "
+            f"done={result.done_seconds:.1f}s cost=${cost:.4f} {verdict}"
+        )
+    print(
+        f"conversation={conversation[:14]} turns={len(SMOKE_TURNS)} failures={failures} "
+        f"cost=${total_cost:.4f}"
+    )
+    return 1 if failures else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
 
@@ -61,9 +156,14 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(description="Ask the deployed agent one question.")
     parser.add_argument("--runtime-arn", required=True)
-    parser.add_argument("ticker")
-    parser.add_argument("question")
+    parser.add_argument("--chat-smoke", action="store_true", help="run the V1 chat smoke conversation")
+    parser.add_argument("ticker", nargs="?")
+    parser.add_argument("question", nargs="?")
     args = parser.parse_args(argv)
+    if args.chat_smoke:
+        return chat_smoke(runtime_client(get_settings().aws_region), args.runtime_arn)
+    if not (args.ticker and args.question):
+        parser.error("ticker and question are required without --chat-smoke")
     answerer = RuntimeAnswerer(
         runtime_client(get_settings().aws_region), args.runtime_arn, session_id("invoke")
     )
