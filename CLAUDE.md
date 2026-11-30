@@ -11,7 +11,7 @@ Context for AI coding assistants.
 company-research-engine: given a listed company and a question, returns a research note where every
 claim and figure cites a filing page; citations and arithmetic are checked in code, never by the model.
 Analysis only: no buy/sell/hold, ratings, lending decisions or investment advice. Public filings only
-(SEC EDGAR first). Status: planning; v0 is a single filings agent over 10-Ks.
+(SEC EDGAR first). Status: v0 (a single filings agent over 10-Ks) is built and runs on AgentCore Runtime.
 
 Python 3.14 on AWS. Code in `src/app/`, offline tests in `tests/`, local Postgres + pgvector in
 `compose.yaml` (`make db-up`).

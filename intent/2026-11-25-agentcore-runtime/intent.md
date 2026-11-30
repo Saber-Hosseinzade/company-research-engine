@@ -1,6 +1,6 @@
 # Intent: run the filings agent on AgentCore Runtime
 
-Author: Saber-Hosseinzade. Status: draft. Date: 2026-11-25.
+Author: Saber-Hosseinzade. Status: done 2026-11-29 (PRs #14, #17). Date: 2026-11-25.
 
 ## Problem
 

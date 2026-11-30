@@ -1,6 +1,6 @@
 # Intent: v0 filings agent over 10-Ks
 
-Author: Saber-Hosseinzade. Status: draft. Date: 2026-11-24.
+Author: Saber-Hosseinzade. Status: done 2026-11-25 (PRs #5–#11). Date: 2026-11-24.
 
 ## Problem
 
