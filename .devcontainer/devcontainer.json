@@ -8,7 +8,7 @@
     // Node 24: the newest Node the AWS CDK CLI supports, for the AgentCore step's infra/ (planned, not yet
     // in the repo). Installed before Claude Code, so that
     // feature finds Node and doesn't add its own older one.
-    "ghcr.io/devcontainers/features/node:1": { "version": "24" },
+    "ghcr.io/devcontainers/features/node:2": { "version": "24" },
     "ghcr.io/devcontainers/features/aws-cli:1": { },
     "ghcr.io/devcontainers/features/github-cli:1": { },
     // Its own Docker daemon inside the container: builds images and runs compose.yaml.
