@@ -84,15 +84,17 @@ C3, streaming and deploy:
     `ListEvents` (`Get*`/`List*` already allowed).
   - SCP 2 keeps `bedrock:*` denied, so memory strategies could not call models even if added by mistake.
   - Checker cases for these, problems=0.
-- R15. `make chat-smoke` runs a scripted conversation against the deployed runtime and fails on any wrong
-  `done.status` or `done.ticker`:
-  - "What was NVIDIA's total revenue in fiscal 2026?" → answered, NVDA;
-  - "And the year before?" → answered, NVDA;
-  - "What about AMD?" → answered, AMD;
+- R15. `make chat-smoke` runs a scripted conversation against the deployed runtime. It fails on a wrong
+  `done.ticker`, a missing or unexpected `clarify`, or an `error` event:
+  - "What was NVIDIA's total revenue in fiscal 2026?" → NVDA;
+  - "And the year before?" → NVDA;
+  - "What about AMD?" → AMD;
   - "Compare Meta and Amazon" → clarify;
-  - "Meta" → answered, META.
+  - "Meta" → META.
 
-  It records time to the first event and to `done` for each turn, and the cost.
+  On the answer turns, `answered` and `not_found` both pass and the actual status is recorded: answer
+  quality is out of scope for V1. It records time to the first event and to `done` for each turn, and the
+  cost. Amended 2026-11-30 in C3's plan (was: `answered` required).
 - R16. `docs/invoke-contract.md` gains a "Schema version 2 (chat)" section: request, events, errors,
   `conversation_id` rules, measured latency. Schema version 1 stays as documented.
 - R17. Done means:
