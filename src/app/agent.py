@@ -240,8 +240,10 @@ class Agent:
         resolved = resolve(message, history.focus, history.pending)
         if isinstance(resolved, Clarify):
             yield {"type": "clarify", "text": resolved.text}
-            yield _done("clarify", None, resolved.pending, None)
-            _record(memory, conversation_id, message, resolved.text, None, "clarify", resolved.pending)
+            try:
+                yield _done("clarify", None, resolved.pending, None)
+            finally:  # also when the caller closes the stream right after done
+                _record(memory, conversation_id, message, resolved.text, None, "clarify", resolved.pending)
             return
         name = company(resolved.ticker)
         texts = {
@@ -263,10 +265,12 @@ class Agent:
             yield {"type": "summary", "text": note.summary}
         for claim in note.claims:
             yield {"type": "claim", "claim": claim.model_dump()}
-        yield _done(note.status, resolved.ticker, question, note)
         said = [note.summary, *(c.text for c in note.claims)] if note.status == "answered" else []
         text = "\n".join(t for t in said if t) or NOT_FOUND_TEXT
-        _record(memory, conversation_id, message, text, resolved.ticker, note.status, None)
+        try:
+            yield _done(note.status, resolved.ticker, question, note)
+        finally:  # also when the caller closes the stream right after done
+            _record(memory, conversation_id, message, text, resolved.ticker, note.status, None)
 
     def chat_turn(self, conversation_id: str, message: str, memory: ChatMemory) -> ChatTurn:
         """One chat turn, collected (V1 chat spec R7, R8, R10, R11). A failure raises and records nothing."""

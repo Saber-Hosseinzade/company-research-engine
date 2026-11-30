@@ -108,7 +108,8 @@ C3, streaming and deploy:
 **Flow (schema version 2):**
 1. Caller (Vercel route) → `InvokeAgentRuntime` with `runtimeSessionId = conversation_id`.
 2. `/invocations` sees `schema_version: 2` and returns a `StreamingResponse` (`text/event-stream`).
-3. `Agent.chat_turn(conversation_id, message)` yields events: memory read → resolve company (code) →
+3. `Agent.chat_events(conversation_id, message, memory)` yields events (amended in C3; `chat_turn` collects
+   them): memory read → resolve company (code) →
    clarify or run the graph → per-node `status` events → validated `summary` and `claim`s → `done` → memory
    write.
 4. AgentCore passes the SSE stream through (HTTP contract: "JSON/SSE output"). A container error before
@@ -127,7 +128,8 @@ last 6 events are read; older turns stay stored until expiry, unused.
 - New `app.company` (name table, `resolve`).
 - New `app.memory`: a `ChatMemory` protocol, a boto3 `bedrock-agentcore` client implementation, and an
   in-memory fake for tests and local runs.
-- `app.agent`: `chat_turn`, plus the plan prompt with history (only when there is history).
+- `app.agent`: `chat_events` (and `chat_turn`, which collects them), plus the plan prompt with history (only
+  when there is history).
 - `app.api`: body dispatch and the SSE response.
 - `app.runtime_client`: a streaming reader and `make chat-smoke`.
 

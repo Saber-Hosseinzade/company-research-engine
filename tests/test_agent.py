@@ -391,3 +391,14 @@ def test_memory_is_written_only_after_done_is_sent() -> None:
             break
     assert list(events) == []
     assert memory.history(CID).focus == "AMD"
+
+
+def test_a_caller_closing_the_stream_after_done_still_has_the_turn_remembered() -> None:
+    a, _, _ = agent([GOOD])
+    memory = InMemoryChatMemory()
+    events = a.chat_events(CID, "How much did AMD revenue grow in fiscal 2025?", memory)
+    for event in events:
+        if event["type"] == "done":
+            break
+    events.close()  # what a server does when the client disconnects after done
+    assert memory.history(CID).focus == "AMD"

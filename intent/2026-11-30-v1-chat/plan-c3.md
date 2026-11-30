@@ -168,8 +168,8 @@ byte-identical.
 - **Chat memory is made on first use** (a provider dependency), so schema version 1 requests never touch it.
 - **`chat_stream` reads with `chunk_size=1`:** botocore's default 1,024-byte reads would hold the ~100-byte
   events back, making the deployed first-event time look like buffering.
-- **Contract memory note:** a turn is remembered after `done`; a caller that disconnects right after `done`
-  may skip that write.
+- **The memory write runs in a `finally` around `done`** (PR #28 review): a caller that closes the stream right
+  after `done` still has the turn remembered (test added). The spec's Design text now names `chat_events`.
 - **The `done` event also carries `question`** (the standalone question answered, or the pending one), an
   additive field useful to the UI.
 - **Added tests:** the 422 shape, strict `schema_version` values, lazy memory, write-after-`done` ordering,

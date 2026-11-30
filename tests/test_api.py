@@ -355,3 +355,12 @@ def test_chat_log_line_carries_no_message_text(client: TestClient, caplog: pytes
     app.dependency_overrides[chat_memory] = lambda: lambda: object()
     client.post("/invocations", json=chat_body(message="NVIDIA secret question"))
     assert "chat=" in caplog.text and "secret" not in caplog.text
+
+
+def test_a_malformed_chat_body_gets_422_even_when_memory_is_unavailable(client: TestClient) -> None:
+    def broken() -> Any:
+        raise RuntimeError("memory unavailable")
+
+    use(Factory())
+    app.dependency_overrides[chat_memory] = lambda: broken
+    assert client.post("/invocations", json=chat_body(conversation_id="short")).status_code == 422

@@ -186,8 +186,8 @@ the `status` events cover the wait. Render all text as text, and allow only `htt
 
 - The agent keeps each conversation's turns for 30 days (AgentCore Memory, short-term only) and uses the
   last 3 turns to resolve the company and rewrite follow-ups.
-- A turn is remembered after `done` is sent, so read the stream to its end. If the caller disconnects right
-  after `done`, or the write fails, the answer stands but the next message won't see that turn.
+- A turn is remembered right after `done` is sent, also when the caller closes the stream at that point.
+  If the write fails, the answer stands but the next message won't see that turn.
 - Nothing about the user is stored: only the conversation ID, the messages and the answers.
 
 ### Latency and cost
