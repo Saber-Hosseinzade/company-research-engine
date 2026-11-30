@@ -94,6 +94,8 @@ def resolve(message: str, focus: str | None, pending: str | None) -> Resolved | 
     """
     named = companies_in(message)
     focus = focus if focus in TICKERS else None
+    if pending and not named and _is_company_reply(message):
+        return Clarify(WHICH_COMPANY, pending)  # "yes", "ok": not a question, so ask again (C2)
     if pending and not (named and _is_company_reply(message)) and (named or focus):
         pending = None  # a new question: the user moved on
     if len(named) == 1:

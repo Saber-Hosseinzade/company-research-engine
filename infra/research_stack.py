@@ -92,6 +92,16 @@ class ResearchStack(Stack):  # type: ignore[misc]  # aws_cdk is not analysed (py
             removal_policy=RemovalPolicy.DESTROY,
         )
 
+        # V1 chat memory (V1 chat spec R9): short-term events only, 30-day expiry. The L1 resource: the L2
+        # Memory construct always adds a service role, which a memory without strategies doesn't need.
+        memory = agentcore.CfnMemory(
+            self,
+            "ChatMemory",
+            name="company_research_chat",
+            event_expiry_duration=30,
+            description="Chat turns of the filings agent (short-term only, no strategies)",
+        )
+
         role = iam.Role(
             self,
             "RuntimeRole",
@@ -115,6 +125,14 @@ class ResearchStack(Stack):  # type: ignore[misc]  # aws_cdk is not analysed (py
             iam.PolicyStatement(
                 actions=["rds-data:ExecuteStatement", "rds-data:BatchExecuteStatement"],
                 resources=[cluster.cluster_arn],
+            )
+        )
+        # R12 (V1 chat): write and read chat events, only as the constant actor "chat".
+        role.add_to_policy(
+            iam.PolicyStatement(
+                actions=["bedrock-agentcore:CreateEvent", "bedrock-agentcore:ListEvents"],
+                resources=[memory.attr_memory_arn],
+                conditions={"StringEquals": {"bedrock-agentcore:actorId": "chat"}},
             )
         )
         # The Runtime construct adds the rest itself: ECR pull from the asset repository, writing to its
@@ -145,6 +163,7 @@ class ResearchStack(Stack):  # type: ignore[misc]  # aws_cdk is not analysed (py
                 "MODEL_PROVIDER": "openrouter",
                 "MODEL_ID": model_id,
                 "EMBEDDING_MODEL_ID": embedding_model_id,
+                "MEMORY_ID": memory.attr_memory_id,
             },
         )
         # The runtime's log group `<runtime id>-DEFAULT` is created by AgentCore while the runtime is still
@@ -158,6 +177,7 @@ class ResearchStack(Stack):  # type: ignore[misc]  # aws_cdk is not analysed (py
         CfnOutput(self, "ClusterArn", value=cluster.cluster_arn)
         CfnOutput(self, "ClusterSecretArn", value=cluster.secret.secret_arn)
         CfnOutput(self, "AppSecretArn", value=app_secret.secret_arn)
+        CfnOutput(self, "MemoryId", value=memory.attr_memory_id)
 
     def _add_caller(self, runtime_arn: str, team: str, project: str) -> None:
         """The portfolio app's Vercel functions may invoke this runtime only (portfolio caller R1-R3).

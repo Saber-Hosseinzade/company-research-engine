@@ -11,8 +11,9 @@ from app.agent import Agent, ScopeError, check_scope
 from app.draft import Draft
 from app.extract import extract_pages
 from app.llm import ChatUsage, ModelOutputError
+from app.memory import InMemoryChatMemory
 from app.pages import Filing
-from app.prompts import QueryPlan
+from app.prompts import ChatPlan, QueryPlan
 from app.retrieve import RetrievedPage
 from app.validate import FileSources
 
@@ -37,9 +38,15 @@ def fixture_filing() -> Filing:
 class FakeChat:
     model = "fake-chat"
 
-    def __init__(self, drafts: list[Draft | Exception], queries: list[str] | None = None) -> None:
+    def __init__(
+        self,
+        drafts: list[Draft | Exception],
+        queries: list[str] | None = None,
+        standalone: str = "Standalone question?",
+    ) -> None:
         self.drafts = drafts
         self.queries = queries or ["revenue fiscal 2025"]
+        self.standalone = standalone
         self.usage = ChatUsage()
         self.calls: list[tuple[str, str]] = []  # (name, user message)
 
@@ -50,6 +57,8 @@ class FakeChat:
         self.usage.completion_tokens += 10
         if name == "plan":
             return QueryPlan(queries=self.queries)
+        if name == "chat_plan":
+            return ChatPlan(standalone_question=self.standalone, queries=self.queries)
         reply = self.drafts.pop(0)
         if isinstance(reply, Exception):
             raise reply
@@ -218,3 +227,65 @@ def test_failed_redraft_keeps_the_first_drafts_claims() -> None:
 )
 def test_scope_normalises_tickers_and_aliases(given: str, expected: str) -> None:
     assert check_scope(given, " Revenue? ") == (expected, "Revenue?")
+
+
+# --- chat turns (V1 chat spec R7, R8, R10, R11) ---
+
+CID = "conv-" + "c" * 32
+
+
+def test_first_chat_turn_answers_with_the_v1_plan_and_records_two_events() -> None:
+    a, chat, _ = agent([GOOD])
+    memory = InMemoryChatMemory()
+    turn = a.chat_turn(CID, "How much did AMD revenue grow in fiscal 2025?", memory)
+    assert (turn.kind, turn.ticker) == ("answered", "AMD")
+    assert turn.note is not None and turn.note.claims
+    assert [name for name, _ in chat.calls] == ["plan", "draft"]  # no history: the v1 prompt
+    history = memory.history(CID)
+    assert history.focus == "AMD"
+    assert history.turns[-1][0] == "How much did AMD revenue grow in fiscal 2025?"
+    assert "1,234 million" in history.turns[-1][1]
+
+
+def test_follow_up_uses_history_and_the_standalone_question() -> None:
+    standalone = "What was AMD's revenue in fiscal 2024?"
+    a, chat, retriever = agent([GOOD, GOOD])
+    chat.standalone = standalone
+    memory = InMemoryChatMemory()
+    a.chat_turn(CID, "How much did AMD revenue grow in fiscal 2025?", memory)
+    turn = a.chat_turn(CID, "and the year before?", memory)
+    assert (turn.kind, turn.ticker, turn.question) == ("answered", "AMD", standalone)
+    name, user = chat.calls[2]
+    assert name == "chat_plan"
+    assert "How much did AMD revenue grow in fiscal 2025?" in user and "and the year before?" in user
+    assert retriever.seen[-1][0] == standalone
+    assert standalone in chat.calls[3][1]  # the draft gets the standalone question
+
+
+def test_two_companies_clarify_without_a_model_call_then_a_reply_answers_the_pending_question() -> None:
+    a, chat, _ = agent([GOOD])
+    memory = InMemoryChatMemory()
+    turn = a.chat_turn(CID, "Compare Meta and AMD revenue", memory)
+    assert turn.kind == "clarify" and turn.clarify_text and turn.ticker is None
+    assert chat.calls == []
+    assert memory.history(CID).pending == "Compare Meta and AMD revenue"
+    turn = a.chat_turn(CID, "AMD", memory)
+    assert (turn.kind, turn.ticker) == ("answered", "AMD")
+    assert "Compare Meta and AMD revenue" in chat.calls[0][1]  # the pending question, with history
+
+
+def test_a_failed_turn_records_nothing() -> None:
+    a, _, _ = agent([ModelOutputError("bad")])
+    memory = InMemoryChatMemory()
+    with pytest.raises(ModelOutputError):
+        a.chat_turn(CID, "What was AMD revenue?", memory)
+    assert memory.history(CID).turns == ()
+
+
+@pytest.mark.parametrize("message", ["", "   ", "x" * 1001])
+def test_chat_message_out_of_bounds_is_rejected_before_memory(message: str) -> None:
+    a, chat, _ = agent([])
+    memory = InMemoryChatMemory()
+    with pytest.raises(ScopeError):
+        a.chat_turn(CID, message, memory)
+    assert chat.calls == [] and memory.history(CID).turns == ()

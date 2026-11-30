@@ -5,26 +5,35 @@ scope (code) -> plan_queries (model) -> retrieve (code) -> draft (model) -> vali
 
 The model only plans queries and drafts claims; scope, retrieval, every citation and number check,
 arithmetic, period labels and the advice filter are code. Dependencies are injected so tests run the
-graph offline with fakes (A10). No checkpointer or memory in v0.
+graph offline with fakes (A10).
+
+V1 chat (`chat_turn`): the company comes from the message or the conversation (code, `app.company`); with
+earlier turns, the plan step also rewrites the message into a standalone question (`ChatPlan`). Turns are
+kept in `app.memory`. `answer` (schema version 1) is unchanged.
 """
 
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any, TypedDict
+from typing import Any, Literal, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
+from app.company import Clarify, resolve
 from app.draft import Draft
 from app.edgar import ALIASES, TICKERS
 from app.llm import ChatModel, ModelOutputError
+from app.memory import ChatMemory
 from app.note import Note, RunMeta
 from app.policy import DISCLAIMER
 from app.prompts import (
+    CHAT_PLAN_SYSTEM,
     DRAFT_SYSTEM,
     PLAN_SYSTEM,
     PROMPT_VERSION,
+    ChatPlan,
     QueryPlan,
+    chat_plan_user,
     draft_user,
     plan_user,
     retry_feedback,
@@ -45,6 +54,7 @@ class ScopeError(ValueError):
 class State(TypedDict, total=False):
     ticker: str
     question: str
+    history: list[tuple[str, str]]  # earlier chat turns (user, assistant); absent for schema version 1
     queries: list[str]
     pages: list[RetrievedPage]
     draft: Draft
@@ -64,6 +74,29 @@ def check_scope(ticker: str, question: str) -> tuple[str, str]:
     if len(question) > MAX_QUESTION_CHARS:
         raise ScopeError(f"question is longer than {MAX_QUESTION_CHARS} characters")
     return ticker, question
+
+
+@dataclass(frozen=True)
+class ChatTurn:
+    """One chat turn's outcome (V1 chat spec R3): a note, or a clarify question."""
+
+    kind: Literal["answered", "not_found", "clarify"]
+    ticker: str | None
+    question: str  # the question answered (standalone) or left pending (clarify)
+    note: Note | None = None
+    clarify_text: str | None = None
+
+
+NOT_FOUND_TEXT = "The filings in scope don't answer this question."
+
+
+def check_message(message: str) -> str:
+    message = message.strip()
+    if not message:
+        raise ScopeError("message is empty")
+    if len(message) > MAX_QUESTION_CHARS:
+        raise ScopeError(f"message is longer than {MAX_QUESTION_CHARS} characters")
+    return message
 
 
 @dataclass
@@ -88,6 +121,16 @@ class Agent:
     # --- nodes ---
 
     def _plan(self, state: State) -> dict[str, Any]:
+        if state.get("history"):
+            chat_plan = self.chat.structured(
+                CHAT_PLAN_SYSTEM,
+                chat_plan_user(state["ticker"], state["question"], state["history"]),
+                ChatPlan,
+                "chat_plan",
+            )
+            question = chat_plan.standalone_question.strip() or state["question"]
+            queries = [q.strip() for q in chat_plan.queries if q.strip()][:4]
+            return {"question": question, "queries": [question, *queries]}
         plan = self.chat.structured(
             PLAN_SYSTEM, plan_user(state["ticker"], state["question"]), QueryPlan, "plan"
         )
@@ -137,12 +180,48 @@ class Agent:
 
     def answer(self, ticker: str, question: str) -> Note:
         ticker, question = check_scope(ticker, question)
+        return self._run(ticker, question, [])[0]
+
+    def chat_turn(self, conversation_id: str, message: str, memory: ChatMemory) -> ChatTurn:
+        """One chat turn (V1 chat spec R7, R8, R10, R11). A failure raises and records nothing."""
+        message = check_message(message)
+        history = memory.history(conversation_id)
+        resolved = resolve(message, history.focus, history.pending)
+        if isinstance(resolved, Clarify):
+            memory.record(
+                conversation_id,
+                message,
+                resolved.text,
+                ticker=None,
+                status="clarify",
+                pending=resolved.pending,
+            )
+            return ChatTurn("clarify", None, resolved.pending, clarify_text=resolved.text)
+        note, question = self._run(resolved.ticker, resolved.question, list(history.turns))
+        said = (
+            [note.summary, *(c.text for c in note.claims)] if note.status == "answered" else [NOT_FOUND_TEXT]
+        )
+        memory.record(
+            conversation_id,
+            message,
+            "\n".join(t for t in said if t),
+            ticker=resolved.ticker,
+            status=note.status,
+            pending=None,
+        )
+        return ChatTurn(note.status, resolved.ticker, question, note=note)
+
+    def _run(self, ticker: str, question: str, history: list[tuple[str, str]]) -> tuple[Note, str]:
+        """Run the graph; the question it answered (rewritten when there is history)."""
         began = time.monotonic()
         before = (self.chat.usage.prompt_tokens, self.chat.usage.completion_tokens, self.chat.usage.cost)
         retries_before = self.chat.usage.parse_retries
         embed_usage = getattr(getattr(self.retriever, "embedder", None), "usage", None)
         embed_before = getattr(embed_usage, "tokens", 0)
-        state: State = self._graph.invoke({"ticker": ticker, "question": question})  # type: ignore[assignment]
+        start: State = {"ticker": ticker, "question": question}
+        if history:
+            start["history"] = history
+        state: State = self._graph.invoke(start)  # type: ignore[assignment]
         note = state.get("note") or Note(status="not_found", disclaimer=DISCLAIMER)
         note.run = RunMeta(
             model=self.chat.model,
@@ -166,4 +245,4 @@ class Agent:
             note.run.prompt_tokens + note.run.completion_tokens,
             note.run.seconds,
         )
-        return note
+        return note, state.get("question", question)

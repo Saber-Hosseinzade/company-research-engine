@@ -147,3 +147,10 @@ def test_two_companies_with_filler_after_a_clarify_clarify_again_and_keep_the_qu
     result = resolve("AMD or NVIDIA", None, "Compare revenue")
     assert isinstance(result, Clarify)
     assert result.pending == "Compare revenue"
+
+
+@pytest.mark.parametrize("reply", ["yes", "ok", "sure, go"])
+def test_a_filler_only_reply_to_a_clarify_clarifies_again_even_with_a_focus(reply: str) -> None:
+    result = resolve(reply, "NVDA", "Compare revenue")
+    assert isinstance(result, Clarify)
+    assert result.pending == "Compare revenue"

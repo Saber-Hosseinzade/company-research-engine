@@ -149,3 +149,17 @@ filler-only reply ("yes", "ok") after a clarify re-clarifies.
 | C1 follow-up | company test: filler-only reply after a clarify re-clarifies |
 | Deployed | `make memory-check`; `make invoke` still answers |
 | All | `make check`, `make typecheck`, `make test`, `make test-db`; `verifier` subagent |
+
+## Departures (2026-11-30, during the build)
+
+- **`history` pairs every event read, then keeps the last 3 turns** (the plan said: keep 6 events, then
+  pair). Same result; an orphan USER event (a failed ASSISTANT write) can't shift the pairs.
+- **Events are sorted by time, then question before answer** when timestamps tie (verifier: a service keeping
+  coarser timestamps would otherwise drop a turn when listing newest first). Timestamps are also strictly
+  increasing per process (`_Clock`).
+- **Guardrail builder:** the original must-deny case `bedrock-agentcore:CreateMemory` (in the "unused AgentCore
+  features" group) moved to must-allow, since R14 now uses Memory; Gateway, Browser and Code Interpreter stay
+  denied. 117 must-allow, 84 must-deny, problems=0.
+- **The existing infra test's runtime environment set** gains `MEMORY_ID` (required by R9).
+- **Added tests (verifier):** tied timestamps, the 5-page cap, and `tests/test_prompts_chat.py` for the chat
+  plan prompt (turn blocks, neutralised `<turn>` tags, the length cut).
