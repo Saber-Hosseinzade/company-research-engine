@@ -163,3 +163,8 @@ filler-only reply ("yes", "ok") after a clarify re-clarifies.
 - **The existing infra test's runtime environment set** gains `MEMORY_ID` (required by R9).
 - **Added tests (verifier):** tied timestamps, the 5-page cap, and `tests/test_prompts_chat.py` for the chat
   plan prompt (turn blocks, neutralised `<turn>` tags, the length cut).
+- **Measured order (deploy, 2026-11-30):** `ListEvents` returns events newest first, so the 5-page cap keeps the
+  latest turns; a capped read now logs a warning (PR #27 review).
+- **For C3 to decide (PR #27 review):** `record` makes two `CreateEvent` calls; if the second fails, the turn
+  raises after the answer was computed and an orphan USER event stays (`_history` ignores it). C3 decides
+  whether a failed memory write fails a streamed turn or is logged after `done`.

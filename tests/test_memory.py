@@ -181,10 +181,12 @@ def test_a_turn_with_tied_timestamps_still_pairs_question_then_answer() -> None:
     assert AgentCoreMemory(client, "m").history(CID).turns == (("question", "answer"),)
 
 
-def test_history_reads_at_most_five_pages() -> None:
+def test_history_reads_at_most_five_pages(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.WARNING, logger="app.memory")
     client = FakeAgentCore(page=1)
     memory = AgentCoreMemory(client, "mem-1234567890")
     for i in range(4):
         memory.record(CID, f"q{i}", f"a{i}", ticker="AMD", status="answered", pending=None)
     memory.history(CID)
     assert len(client.listed) == 5  # 8 events, 1 per page, capped
+    assert "memory read capped" in caplog.text

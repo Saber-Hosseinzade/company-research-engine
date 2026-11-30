@@ -157,6 +157,9 @@ class AgentCoreMemory:
             token = page.get("nextToken")
             if not token:
                 break
+        if token:
+            # ListEvents returns newest first (measured 2026-11-30), so the latest turns are in what was read.
+            log.warning("memory read capped conversation=%s events=%d", conversation_id[:12], len(events))
         history = _history(events)
         log.info(
             "memory read conversation=%s events=%d turns=%d seconds=%.2f",
