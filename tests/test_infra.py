@@ -89,6 +89,7 @@ def test_runtime_is_v2_public_http_iam_with_short_idle(template: dict[str, Any])
         "MODEL_PROVIDER",
         "MODEL_ID",
         "EMBEDDING_MODEL_ID",
+        "MEMORY_ID",  # V1 chat spec R9
     }
     assert props["EnvironmentVariables"]["MODEL_PROVIDER"] == "openrouter"
 
@@ -259,3 +260,39 @@ def test_runtime_stays_iam_only_with_a_caller(with_caller: dict[str, Any]) -> No
 def test_half_the_vercel_names_is_an_error() -> None:
     with pytest.raises(ValueError):
         synth(vercel_team=TEAM)
+
+
+# --- V1 chat memory (V1 chat spec R9, R12) ---
+
+
+def test_one_chat_memory_with_30_day_expiry_no_strategies_and_no_role(template: dict[str, Any]) -> None:
+    props = only(template, "AWS::BedrockAgentCore::Memory")["Properties"]
+    assert props["EventExpiryDuration"] == 30
+    assert props["Name"] == "company_research_chat"
+    assert "MemoryStrategies" not in props  # no long-term strategies: no model calls
+    assert "MemoryExecutionRoleArn" not in props
+    assert len(resources(template, "AWS::IAM::Role")) == 1  # still only the runtime role
+
+
+def test_runtime_gets_the_memory_id_and_the_stack_outputs_it(template: dict[str, Any]) -> None:
+    memory = next(k for k, r in template["Resources"].items() if r["Type"] == "AWS::BedrockAgentCore::Memory")
+    env = only(template, "AWS::BedrockAgentCore::Runtime")["Properties"]["EnvironmentVariables"]
+    assert env["MEMORY_ID"] == {"Fn::GetAtt": [memory, "MemoryId"]}
+    assert template["Outputs"]["MemoryId"]["Value"] == {"Fn::GetAtt": [memory, "MemoryId"]}
+
+
+def test_runtime_role_may_only_create_and_list_events_as_the_chat_actor(template: dict[str, Any]) -> None:
+    memory = next(k for k, r in template["Resources"].items() if r["Type"] == "AWS::BedrockAgentCore::Memory")
+    found = [
+        s
+        for s in statements(template)
+        if any(a.startswith("bedrock-agentcore:") and "Event" in a for a in as_list(s["Action"]))
+    ]
+    assert len(found) == 1
+    (statement,) = found
+    assert sorted(as_list(statement["Action"])) == [
+        "bedrock-agentcore:CreateEvent",
+        "bedrock-agentcore:ListEvents",
+    ]
+    assert statement["Resource"] == {"Fn::GetAtt": [memory, "MemoryArn"]}
+    assert statement["Condition"] == {"StringEquals": {"bedrock-agentcore:actorId": "chat"}}

@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     db_secret_arn: str | None = None  # the cluster's credential secret, for the Data API
     db_name: str = "app"
     supabase_database_url: SecretStr | None = None  # checked at startup only (R11)
+    memory_id: str | None = None  # AgentCore Memory for chat turns; unset: in-process memory (V1 chat R9)
 
 
 def _secrets_client(region: str) -> Any:

@@ -3,7 +3,7 @@
 PROFILE ?= folio-sandbox
 
 .PHONY: help sso-login sso-whoami install hooks test cov lint fmt typecheck check evals tests-unlock db-up db-down fetch m0-report pages golden-check ingest test-db chunk embed eval-retrieval eval-v0 serve up \
-	synth bootstrap deploy log-retention destroy destroy-logs invoke caller-check db-copy outputs golden-check-aurora
+	synth bootstrap deploy log-retention destroy destroy-logs invoke caller-check memory-check db-copy outputs golden-check-aurora
 
 help:  ## List the targets
 	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-12s %s\n", $$1, $$2}'
@@ -132,6 +132,9 @@ caller-check:  ## Simulate the portfolio caller role: InvokeAgentRuntime allowed
 		--resource-arns "$(call output,RuntimeArn)" \
 		--context-entries "ContextKeyName=aws:RequestedRegion,ContextKeyValues=eu-central-1,ContextKeyType=string" \
 		--query 'EvaluationResults[].[EvalActionName,EvalDecision]' --output table
+
+memory-check:  ## Write one synthetic chat turn to the deployed AgentCore Memory and read it back
+	$(AWS_ENV) MEMORY_ID="$(call output,MemoryId)" uv run python -m app.memory --check
 
 db-copy:  ## Copy filings, pages and window chunks from local Postgres to Aurora (ARGS=--replace)
 	$(AWS_ENV) DB_CLUSTER_ARN="$(call output,ClusterArn)" DB_SECRET_ARN="$(call output,ClusterSecretArn)" \
