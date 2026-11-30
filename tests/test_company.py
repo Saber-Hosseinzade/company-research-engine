@@ -125,3 +125,15 @@ def test_no_covered_company_after_a_clarify_keeps_the_pending_question() -> None
     result = resolve("Tesla?", None, "Compare revenue")
     assert isinstance(result, Clarify)
     assert result.pending == "Compare revenue"
+
+
+@pytest.mark.parametrize("message", ["AMD gross margin?", "Amazon capex please", "NVIDIA revenue"])
+def test_a_short_new_question_replaces_the_pending_one(message: str) -> None:
+    result = resolve(message, None, "Compare revenue")
+    assert isinstance(result, Resolved)
+    assert result.question == message
+
+
+@pytest.mark.parametrize("reply", ["AMD's", "I mean AMD", "AMD then", "ok, AMD"])
+def test_filler_around_a_company_still_answers_the_pending_question(reply: str) -> None:
+    assert resolve(reply, None, "Compare revenue") == Resolved("AMD", "Compare revenue")

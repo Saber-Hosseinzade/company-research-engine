@@ -47,9 +47,13 @@ C1, company resolution (code, no model):
   its latest answered turn). More than one named, or none named and no focus: a `clarify` event with fixed
   text listing what is covered, and no model call. A named company outside the five ("Tesla") is not
   recognised. If no covered company is found, the turn clarifies with the covered list.
-- R8. A reply that names exactly one company and comes straight after a `clarify` turn answers the question
-  that was clarified, for that company. Example: "Compare revenue" → clarify → "NVIDIA" answers "Compare
-  revenue" for NVDA.
+- R8. A reply that is only a company straight after a `clarify` turn answers the question that was
+  clarified, for that company. Example: "Compare revenue" → clarify → "NVIDIA" answers "Compare revenue"
+  for NVDA. "Only a company" means the company names plus filler words ("for AMD please", "I mean NVIDIA",
+  "AMD's"). A reply with any other word ("AMD gross margin?") is a new question and replaces the pending
+  one. A reply naming no covered company, with no focus, clarifies again and keeps the pending question.
+  Amended 2026-11-30 during C1 (was: any reply naming one company answers the pending question; plan-c1.md,
+  Departures).
 
 C2, memory (AgentCore Memory, short-term only):
 

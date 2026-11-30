@@ -87,8 +87,10 @@ No change to `agent.py`, `api.py`, the infra or the contract doc in C1.
 ## Departures (2026-11-30, during the build, after the verifier)
 
 - **A pending question is answered only by a company-only reply.** A reply counts when, after removing the
-  company names, at most 3 words remain ("NVIDIA", "for AMD please"). A full new question naming a company
-  replaces the pending one. The plan's rule 1 would have answered the old question instead ("What was AMD's
+  company names, only filler words remain (`REPLY_FILLER`: "for", "please", "I mean", "and", a possessive
+  "s"…). Any other word makes it a new question that replaces the pending one. The first draft allowed any
+  3 extra words, so "AMD gross margin?" still answered the old question (PR #26 review); spec R8 is amended
+  to match. The plan's rule 1 would have answered the old question instead ("What was AMD's
   revenue in fiscal 2025?" after a clarify answered "Compare revenue" for AMD).
 - **A reply with no covered company and no focus keeps the pending question** and clarifies again, as the
   several-companies case already did. The plan's rule 5 would have replaced it with the reply.

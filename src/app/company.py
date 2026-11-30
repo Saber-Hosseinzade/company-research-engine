@@ -42,7 +42,12 @@ def _symbols(ticker: str) -> tuple[str, ...]:
 NAME_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
     t: (_words(*_NAMES[t]), _words(*_symbols(t), case=True)) for t in TICKERS
 }
-MAX_REPLY_WORDS = 3  # a reply to a clarify is "NVIDIA", "for AMD please": at most this many other words
+# Words that may surround a company in a reply to a clarify ("for AMD please", "I mean NVIDIA", "AMD's").
+# Any other word makes the message a new question (R8).
+REPLY_FILLER = frozenset(
+    "s i mean for please the company about with then first ok okay yes sure".split()
+    + "lets let us go start one and or".split()
+)
 
 _COVERED = ", ".join(COMPANY_NAMES[t] for t in TICKERS[:-1]) + f" and {COMPANY_NAMES[TICKERS[-1]]}"
 WHICH_COMPANY = f"Which company do you mean? I can answer from the 10-K filings of {_COVERED}."
@@ -72,12 +77,12 @@ def companies_in(message: str) -> set[str]:
 
 
 def _is_company_reply(message: str) -> bool:
-    """True when the message is little more than company names ("NVIDIA", "for AMD please")."""
+    """True when the message is only company names and filler words ("NVIDIA", "for AMD please")."""
     rest = _clean(message)
     for patterns in NAME_PATTERNS.values():
         for p in patterns:
             rest = p.sub(" ", rest)
-    return len(re.findall(r"\w+", rest)) <= MAX_REPLY_WORDS
+    return all(w in REPLY_FILLER for w in re.findall(r"\w+", rest.casefold()))
 
 
 def resolve(message: str, focus: str | None, pending: str | None) -> Resolved | Clarify:
