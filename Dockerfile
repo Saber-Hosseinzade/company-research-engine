@@ -2,7 +2,7 @@
 # Ingest, embed and fetch run from the dev container; edgartools is not in the image (spec R2).
 # Images pinned by tag and digest, so every build and deploy uses the same image. Dependabot proposes
 # python base updates (.github/dependabot.yml, docker); uv is bumped by hand with the dev container toolchain.
-FROM python:3.14.10-slim-trixie@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604
+FROM python:3.15.1-slim-trixie@sha256:533b0b2f9b5d46fd097091cf826f27902f1d6c3bca714b6dc74551356aa97a51
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f /uv /bin/uv
 
