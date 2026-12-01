@@ -1,6 +1,6 @@
 # Intent: portfolio app calls the deployed agent
 
-Author: Saber-Hosseinzade. Status: draft. Date: 2026-11-30.
+Author: Saber-Hosseinzade. Status: done 2026-12-01 (PR #22; R14 met on portfolio staging). Date: 2026-11-30.
 
 ## Problem
 

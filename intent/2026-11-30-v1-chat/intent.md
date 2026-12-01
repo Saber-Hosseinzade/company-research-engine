@@ -1,6 +1,6 @@
 # Intent: V1 chat with the filings agent
 
-Author: Saber-Hosseinzade. Status: draft. Date: 2026-11-30.
+Author: Saber-Hosseinzade. Status: done 2026-12-01 (PRs #26–#28; R17 met on portfolio staging). Date: 2026-11-30.
 
 ## Problem
 
