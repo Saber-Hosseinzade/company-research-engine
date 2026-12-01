@@ -39,7 +39,7 @@ page with the quoted text highlighted and a link to the original on EDGAR. The A
 is the same call under the name AgentCore Runtime uses). `make serve` runs the same app outside Docker
 with reload. Local Postgres is PostgreSQL 18 with pgvector.
 
-The model is configuration: `MODEL_ID` in `.env.local` (v0 builds only `MODEL_PROVIDER=openrouter`).
+The model is configuration: `MODEL_ID` in `.env.local` (only `MODEL_PROVIDER=openrouter` is built so far).
 
 ### Chat (schema version 2)
 
