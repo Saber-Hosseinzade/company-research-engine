@@ -203,6 +203,10 @@ the `status` events cover the wait. Render all text as text, and allow only `htt
   last 3 turns to resolve the company and rewrite follow-ups.
 - A turn is remembered right after `done` is sent, also when the caller closes the stream at that point.
   If the write fails, the answer stands but the next message won't see that turn.
+- Closing the stream early does not stop the turn (measured 2026-12-01 on AgentCore: the stream closed
+  after the first event at 2.7 s; the agent still finished in 6.9 s, the model run was paid, and the turn
+  was remembered). After a lost connection, don't send the next message on the same conversation while
+  that turn may still be running; ending the chat and offering a new one avoids an overlap.
 - Nothing about the user is stored: only the conversation ID, the messages and the answers.
 
 ### Latency and cost
