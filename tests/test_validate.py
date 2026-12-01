@@ -9,7 +9,7 @@ from app.draft import Draft, DraftClaim
 from app.extract import extract_pages
 from app.pages import Filing
 from app.policy import DISCLAIMER
-from app.validate import ClaimRejected, FileSources, Value, parse_value, validate, validate_claim
+from app.validate import ClaimRejected, FileSources, Value, dollar_text, parse_value, validate, validate_claim
 
 FIXTURE = Path(__file__).parent / "fixtures" / "mini_10k.html"
 ORIGINAL = "0000002488-26-000018"
@@ -73,7 +73,7 @@ def test_valid_claim_is_rendered_with_computed_figure_and_labels(sources: FileSo
         [F1, F2, computed("percent_change", "f1", "f2")],
     )
     out = validate_claim(c, "AMD", sources)
-    assert out.text == "Revenue rose from 1,000 million to 1,234 million, up 23.4%."
+    assert out.text == "Revenue rose from $1,000 million to $1,234 million, up 23.4%."
     label = "source: 10-K for fiscal year ended 2025-12-27, filed 2026-02-04"
     assert [(f.value, f.period, f.computed) for f in out.figures] == [
         ("1,000", label, None),
@@ -86,8 +86,8 @@ def test_valid_claim_is_rendered_with_computed_figure_and_labels(sources: FileSo
 @pytest.mark.parametrize(
     "op, inputs, expected",
     [
-        ("difference", ("f1", "f2"), "234"),
-        ("sum", ("f1", "f2"), "2,234"),
+        ("difference", ("f1", "f2"), "$234"),  # dollar units show "$" in text (V1 chat R18)
+        ("sum", ("f1", "f2"), "$2,234"),
         ("ratio", ("f2", "f1"), "1.23x"),
         ("percent_change", ("f2", "f1"), "-19.0%"),
     ],
@@ -156,7 +156,7 @@ def test_years_and_quoted_numbers_in_text_are_allowed(sources: FileSources) -> N
     out = validate_claim(
         claim("In fiscal 2025 revenue was 1,234 million, up from {f1}.", [F1]), "AMD", sources
     )
-    assert out.text == "In fiscal 2025 revenue was 1,234 million, up from 1,000."
+    assert out.text == "In fiscal 2025 revenue was 1,234 million, up from $1,000."
 
 
 def test_amendment_label(sources: FileSources) -> None:
@@ -174,7 +174,7 @@ def test_note_keeps_valid_claims_and_counts_dropped(sources: FileSources) -> Non
     )  # fmt: skip
     note = validate(draft, "AMD", sources)
     assert note.status == "answered"
-    assert [c.text for c in note.claims] == ["Revenue was 1,234 million."]
+    assert [c.text for c in note.claims] == ["Revenue was $1,234 million."]
     assert note.summary == "Revenue reached 1,234 million."
     assert note.dropped == {"unsupported_number": 1, "unknown_page": 1}
     assert note.disclaimer == DISCLAIMER
@@ -267,7 +267,7 @@ def test_negative_input_in_brackets_computes(sources: FileSources) -> None:
     one_page = FileSources([])
     one_page._filings = sources._filings  # reuse filing info; page text below
     one_page._pages = {(ORIGINAL, 5): page}
-    assert validate_claim(c, "AMD", one_page).text == "Change 2,200."
+    assert validate_claim(c, "AMD", one_page).text == "Change $2,200."
 
 
 def test_citation_url_is_built_in_code_from_the_filing(sources: FileSources) -> None:
@@ -284,3 +284,48 @@ def test_note_carries_schema_version(sources: FileSources) -> None:
     note = validate(Draft(summary="", claims=[claim("Revenue was {f2} million.", [F2])]), "AMD", sources)
     assert note.schema_version == "1"
     assert '"schema_version":"1"' in note.model_dump_json()
+
+
+# --- V1.1 (V1 chat spec R18): units in rendered figures ---
+
+
+@pytest.mark.parametrize("op", ["percent_change", "ratio"])
+def test_percent_and_ratio_figures_carry_their_unit_in_the_value_only(sources: FileSources, op: str) -> None:
+    out = validate_claim(claim("Result {f3}.", [F1, F2, computed(op, "f1", "f2")]), "AMD", sources)
+    computed_figure = out.figures[-1]
+    assert computed_figure.unit is None
+    assert computed_figure.value.endswith(("%", "x"))
+
+
+def test_dollar_figures_show_a_dollar_sign_in_text_but_keep_the_printed_value(sources: FileSources) -> None:
+    out = validate_claim(claim("Revenue was {f2} million.", [F2]), "AMD", sources)
+    assert out.text == "Revenue was $1,234 million."
+    assert (out.figures[0].value, out.figures[0].unit) == ("1,234", "$ millions")
+
+
+@pytest.mark.parametrize(
+    ("value", "unit", "text"),
+    [
+        ("1,234", "$ millions", "$1,234"),
+        ("$60,922", "$ millions", "$60,922"),
+        ("(1,200)", "$ millions", "($1,200)"),
+        ("-234", "$ millions", "-$234"),
+        ("16,635", "employees", "16,635"),
+        ("1,234", None, "1,234"),
+        ("23.4%", None, "23.4%"),
+        ("( 1,200)", "$ millions", "($1,200)"),
+        ("−1,200", "$ millions", "−$1,200"),
+        ("1,234", "US$ millions", "$1,234"),
+        ("1,234", "USD millions", "$1,234"),
+    ],
+)
+def test_dollar_text(value: str, unit: str | None, text: str) -> None:
+    assert dollar_text(value, unit) == text
+
+
+@pytest.mark.parametrize("written", ["Revenue was ${f2} million.", "Revenue was US${f2} million."])
+def test_a_dollar_sign_written_before_the_placeholder_is_not_doubled(
+    sources: FileSources, written: str
+) -> None:
+    out = validate_claim(claim(written, [F2]), "AMD", sources)
+    assert "$$" not in out.text and "$1,234 million" in out.text

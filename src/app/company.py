@@ -28,14 +28,14 @@ _NAMES = {
     "AMD": ("AMD", "Advanced Micro Devices"),
     "META": ("Meta Platforms", "Facebook"),
     "GOOG": ("Alphabet", "Google"),
-    "AMZN": ("Amazon", "Amazon.com"),
+    "AMZN": ("Amazon", "Amazon.com", "Amazon Web Services"),
 }
 assert set(_NAMES) == set(TICKERS)
 
 
 def _symbols(ticker: str) -> tuple[str, ...]:
     """The ticker and its aliases (GOOGL for GOOG), matched only in upper case."""
-    extra = ("Meta",) if ticker == "META" else ()
+    extra = {"META": ("Meta",), "AMZN": ("AWS",)}.get(ticker, ())
     return (ticker, *(a for a, t in ALIASES.items() if t == ticker), *extra)
 
 
@@ -49,7 +49,8 @@ REPLY_FILLER = frozenset(
     + "lets let us go start one and or".split()
 )
 
-_COVERED = ", ".join(COMPANY_NAMES[t] for t in TICKERS[:-1]) + f" and {COMPANY_NAMES[TICKERS[-1]]}"
+COVERED_NAMES = ", ".join(COMPANY_NAMES[t] for t in TICKERS[:-1]) + f" and {COMPANY_NAMES[TICKERS[-1]]}"
+_COVERED = COVERED_NAMES
 WHICH_COMPANY = f"Which company do you mean? I can answer from the 10-K filings of {_COVERED}."
 ONE_COMPANY = f"I can answer about one company at a time. Which one first? I cover {_COVERED}."
 

@@ -112,7 +112,8 @@ V1.1 (amended 2026-12-01 from the portfolio staging report; plan-v1.1.md):
   then `done` with `status: "not_covered"` and `ticker: null`, with no retrieval or draft. Memory keeps the
   previous focus. Schema version 1 never returns it. After a two-company clarify, the reply's company gets a
   question about that company only. Figure units are not doubled ("65.5%", not "65.5% %"), and dollar
-  figures show "$" in claim text.
+  figures show "$" in claim text; these two apply to schema version 1 notes as well (contract doc, v1
+  Response section).
 ## Design
 
 **Flow (schema version 2):**

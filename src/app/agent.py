@@ -20,7 +20,7 @@ from typing import Any, Literal, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from app.company import Clarify, resolve
+from app.company import COVERED_NAMES, Clarify, companies_in, resolve
 from app.draft import Draft
 from app.edgar import ALIASES, TICKERS
 from app.llm import ChatModel, ModelOutputError
@@ -30,6 +30,7 @@ from app.policy import DISCLAIMER
 from app.prompts import (
     CHAT_PLAN_SYSTEM,
     DRAFT_SYSTEM,
+    NOT_COVERED_TEXT,
     PLAN_SYSTEM,
     PROMPT_VERSION,
     ChatPlan,
@@ -57,6 +58,7 @@ class State(TypedDict, total=False):
     ticker: str
     question: str
     history: list[tuple[str, str]]  # earlier chat turns (user, assistant); absent for schema version 1
+    not_covered: str  # the uncovered company a chat message asked about instead (V1 chat R18)
     queries: list[str]
     pages: list[RetrievedPage]
     draft: Draft
@@ -79,6 +81,7 @@ def check_scope(ticker: str, question: str) -> tuple[str, str]:
 
 
 NEXT_STAGE = {"plan_queries": "retrieving", "retrieve": "drafting", "draft": "checking"}
+MAX_COMPANY_NAME = 60  # an uncovered company's name comes from the model: cut, shown as text only
 
 
 def _status(stage: str, text: str) -> dict[str, Any]:
@@ -113,12 +116,12 @@ def _record(
         log.error("memory write failed conversation=%s error=%s", conversation_id[:12], type(exc).__name__)
 
 
-def _drain(steps: Generator[str, None, tuple[Note, str]]) -> tuple[Note, str]:
+def _drain(steps: Generator[str, None, tuple[Note, str, str | None]]) -> tuple[Note, str, str | None]:
     while True:
         try:
             next(steps)
         except StopIteration as stop:
-            result: tuple[Note, str] = stop.value
+            result: tuple[Note, str, str | None] = stop.value
             return result
 
 
@@ -126,7 +129,7 @@ def _drain(steps: Generator[str, None, tuple[Note, str]]) -> tuple[Note, str]:
 class ChatTurn:
     """One chat turn's outcome (V1 chat spec R3): a note, or a clarify question."""
 
-    kind: Literal["answered", "not_found", "clarify"]
+    kind: Literal["answered", "not_found", "clarify", "not_covered"]
     ticker: str | None
     question: str  # the question answered (standalone) or left pending (clarify)
     note: Note | None = None
@@ -158,7 +161,11 @@ class Agent:
         graph.add_node("draft", self._draft)
         graph.add_node("validate", self._validate)
         graph.add_edge(START, "plan_queries")
-        graph.add_edge("plan_queries", "retrieve")
+        graph.add_conditional_edges(
+            "plan_queries",
+            lambda st: "finish" if st.get("not_covered") else "retrieve",
+            {"retrieve": "retrieve", "finish": END},
+        )
         graph.add_edge("retrieve", "draft")
         graph.add_edge("draft", "validate")
         graph.add_conditional_edges("validate", self._after_validate, {"draft": "draft", "finish": END})
@@ -174,6 +181,11 @@ class Agent:
                 ChatPlan,
                 "chat_plan",
             )
+            other = (chat_plan.other_company or "").strip()[:MAX_COMPANY_NAME]
+            if other.lower() in ("null", "none", "n/a", "unknown"):
+                other = ""  # a JSON null written as a string
+            if other and not companies_in(other):  # a covered company is never "not covered" (code check)
+                return {"not_covered": other, "queries": []}
             question = chat_plan.standalone_question.strip() or state["question"]
             queries = [q.strip() for q in chat_plan.queries if q.strip()][:4]
             return {"question": question, "queries": [question, *queries]}
@@ -260,9 +272,17 @@ class Agent:
             try:
                 stage = next(steps)
             except StopIteration as stop:
-                note, question = stop.value
+                note, question, not_covered = stop.value
                 break
             yield _status(stage, texts[stage])
+        if not_covered:
+            text = NOT_COVERED_TEXT.format(covered=COVERED_NAMES, other=not_covered)
+            yield {"type": "summary", "text": text}
+            try:
+                yield _done("not_covered", None, message, note)
+            finally:  # also when the caller closes the stream right after done
+                _record(memory, conversation_id, message, text, None, "not_covered", None)
+            return
         if note.summary:
             yield {"type": "summary", "text": note.summary}
         for claim in note.claims:
@@ -278,6 +298,9 @@ class Agent:
         """One chat turn, collected (V1 chat spec R7, R8, R10, R11). A failure raises and records nothing."""
         events = list(self.chat_events(conversation_id, message, memory))
         done = events[-1]
+        if done["status"] == "not_covered":
+            text = next(e["text"] for e in events if e["type"] == "summary")
+            return ChatTurn("not_covered", None, done["question"], clarify_text=text)
         if done["status"] == "clarify":
             text = next(e["text"] for e in events if e["type"] == "clarify")
             return ChatTurn("clarify", None, done["question"], clarify_text=text)
@@ -293,7 +316,7 @@ class Agent:
 
     def _steps(
         self, ticker: str, question: str, history: list[tuple[str, str]]
-    ) -> Generator[str, None, tuple[Note, str]]:
+    ) -> Generator[str, None, tuple[Note, str, str | None]]:
         """Run the graph, yielding the next stage as nodes finish; return the note and the question answered
         (rewritten when there is history)."""
         began = time.monotonic()
@@ -308,7 +331,7 @@ class Agent:
         for chunk in self._graph.stream(start, stream_mode="updates"):
             for node, update in chunk.items():
                 state.update(update or {})
-                if node in NEXT_STAGE:
+                if node in NEXT_STAGE and not state.get("not_covered"):
                     yield NEXT_STAGE[node]
                 elif node == "validate" and state.get("feedback"):
                     yield "drafting"  # a re-draft
@@ -329,11 +352,11 @@ class Agent:
         log.info(
             "answered ticker=%s status=%s claims=%d dropped=%d drafts=%d tokens=%d seconds=%.1f",
             ticker,
-            note.status,
+            "not_covered" if state.get("not_covered") else note.status,
             len(note.claims),
             sum(note.dropped.values()),
             note.run.drafts,
             note.run.prompt_tokens + note.run.completion_tokens,
             note.run.seconds,
         )
-        return note, state.get("question", question)
+        return note, state.get("question", question), state.get("not_covered") or None

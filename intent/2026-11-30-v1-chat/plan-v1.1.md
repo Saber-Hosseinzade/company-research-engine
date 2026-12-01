@@ -106,3 +106,18 @@ recorded in the contract and in Results. Cost: one turn, about $0.002.
 | Fix 5 | doc diff |
 | Disconnect | the measurement script's output, recorded |
 | All | `make check`, `make typecheck`, `make test`, `make test-db`; `verifier`; deployed chat-smoke |
+
+## Departures (2026-12-01, during the build)
+
+- **A covered company is never `not_covered`.** The local proof showed the model flagging "Amazon" on "Meta"
+  after "Compare Meta and Amazon". The flag is now ignored in code when the name matches one of the five
+  (`app.company.companies_in`), and the prompt names the five and says never to flag them (tests added).
+- **`check_turn` is unchanged:** chat-smoke asks only about covered companies, so a `not_covered` there is a
+  false flag and must fail, which it does through the ticker check.
+- **`_steps` returns `(note, question, not_covered)`;** `not_covered` turns carry the disclaimer and the plan
+  call's `run` in `done`.
+- **Verifier findings fixed (tests first):** no doubled "$" when the draft writes "$" or "US$" before a
+  placeholder; "( 1,200)" → "($1,200)"; "US$"/"USD" units get "$"; U+2212 minus tested; a model
+  `other_company` of "null"/"None" is ignored; "AWS" and "Amazon Web Services" now resolve to AMZN (also in
+  chat resolution); the not_covered turn logs `status=not_covered`. The contract's v1 section states the
+  figure changes (they apply to schema version 1 too), and spec R18 says so.

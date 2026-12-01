@@ -154,3 +154,8 @@ def test_a_filler_only_reply_to_a_clarify_clarifies_again_even_with_a_focus(repl
     result = resolve(reply, "NVDA", "Compare revenue")
     assert isinstance(result, Clarify)
     assert result.pending == "Compare revenue"
+
+
+@pytest.mark.parametrize("message", ["AWS revenue", "Amazon Web Services operating income"])
+def test_aws_is_amazon(message: str) -> None:
+    assert companies_in(message) == {"AMZN"}

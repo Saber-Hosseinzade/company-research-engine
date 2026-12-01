@@ -140,10 +140,10 @@ def _compute(fig: ComputedFigure, quoted: Quoted) -> tuple[str, str | None]:
     if fig.op == "percent_change":
         if a == 0:
             raise ClaimRejected("division_by_zero")
-        return f"{(b - a) / abs(a) * 100:,.1f}%", "%"
+        return f"{(b - a) / abs(a) * 100:,.1f}%", None  # the value carries "%" (V1 chat R18)
     if b == 0:
         raise ClaimRejected("division_by_zero")
-    return f"{a / b:,.2f}x", "x"
+    return f"{a / b:,.2f}x", None  # the value carries "x"
 
 
 def _check_numbers(text: str, excerpts: list[str]) -> str | None:
@@ -252,10 +252,30 @@ def validate_claim(claim: DraftClaim, ticker: str, sources: Sources) -> Claim:
     _check_placeholder_scales(claim.text, scales)
     if reason := _check_numbers(stripped, excerpts):
         raise ClaimRejected(reason)
-    text = _PLACEHOLDER_RE.sub(lambda m: rendered[m.group(1)].value, claim.text)
+    text = _PLACEHOLDER_RE.sub(lambda m: _in_text(m, claim.text, rendered), claim.text)
     if contains_advice(text):
         raise ClaimRejected("advice")
     return Claim(text=text, citations=citations, figures=[rendered[i] for i in ids])
+
+
+def _in_text(m: re.Match[str], text: str, rendered: dict[str, Figure]) -> str:
+    figure = rendered[m.group(1)]
+    if text[max(0, m.start() - 1) : m.start()] == "$":
+        return figure.value  # the draft already wrote "$" (or "US$") before the placeholder
+    return dollar_text(figure.value, figure.unit)
+
+
+def dollar_text(value: str, unit: str | None) -> str:
+    """A figure as written in claim text: dollar units show "$" even when the table printed it only in the
+    column header (V1 chat R18). The figure itself keeps the value as printed."""
+    unit = (unit or "").strip()
+    if not ("$" in unit or unit.upper().startswith("USD")) or "$" in value:
+        return value
+    if value.startswith("("):
+        return "($" + value[1:].lstrip()
+    if value.startswith(("-", "−")):
+        return value[0] + "$" + value[1:]
+    return "$" + value
 
 
 def validate(draft: Draft, ticker: str, sources: Sources) -> Note:
