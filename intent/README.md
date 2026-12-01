@@ -27,6 +27,7 @@ intent/
 4. Correct anything Claude misunderstood.
 5. Commit it on a branch `intent/<short-name>` and open a pull request.
    **Merged = accepted** into design; **closed = rejected**. The Git history keeps author and dates.
+   When the work is finished, its `Status:` line becomes `done <date> (<PRs>)`.
 
 ## Design: spec
 
