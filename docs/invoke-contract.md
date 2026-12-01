@@ -147,8 +147,8 @@ the string `"1"`.
 
 - `conversation_id`: created by the caller, one per chat. 33–100 characters of letters, digits, `-` and
   `_`, starting with a letter or digit, with at least 128 random bits: for example `"chat-"` + 32 hex
-  characters from 16 random bytes (a UUID has only 122 random bits). It must carry no user identity. Anyone with the caller role and this ID can continue
-  the conversation, so treat it as a secret.
+  characters from 16 random bytes (a UUID has only 122 random bits). It must carry no user identity.
+  Anyone with the caller role and this ID can continue the conversation, so treat it as a secret.
 - `message`: 1–1,000 characters after trimming. Name the company in the message ("NVIDIA", "Alphabet",
   "AMZN"); without one, the conversation's last company is used. One company per message.
 - Send one message at a time per conversation; wait for `done` (or `error`) before the next.
@@ -171,7 +171,8 @@ The body is `text/event-stream`. Each event is one line `data: <JSON>` followed 
      covered one ("Tesla revenue?" after NVIDIA): one `summary` with fixed text ("I can only answer from the
      10-K filings of …; Tesla is not covered."), then `done` with `status: "not_covered"`, `ticker: null`
      and `question` = the message. Nothing is searched, and the conversation's company stays the same. The
-     uncovered name comes from the model (cut to 60 characters): show it as text only.
+     uncovered name comes from the model; code shows it only when it looks like a plain company name (up
+     to 60 characters and 6 words, no action words), otherwise "that company". Show it as text only.
 3. `{"type": "done", "status": "answered" | "not_found" | "clarify" | "not_covered", "ticker": "NVDA" | null,
    "question": "...", "disclaimer": "...", "dropped": {...}, "run": {...} | null}`. It is always the last
    event of a successful turn. `question` is the question that was answered: a follow-up such as "and the

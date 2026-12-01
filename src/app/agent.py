@@ -13,6 +13,7 @@ kept in `app.memory`. `answer` (schema version 1) is unchanged.
 """
 
 import logging
+import re
 import time
 from collections.abc import Generator
 from dataclasses import dataclass
@@ -26,7 +27,7 @@ from app.edgar import ALIASES, TICKERS
 from app.llm import ChatModel, ModelOutputError
 from app.memory import ChatMemory
 from app.note import Claim, Note, RunMeta
-from app.policy import DISCLAIMER
+from app.policy import DISCLAIMER, contains_advice
 from app.prompts import (
     CHAT_PLAN_SYSTEM,
     DRAFT_SYSTEM,
@@ -82,6 +83,23 @@ def check_scope(ticker: str, question: str) -> tuple[str, str]:
 
 NEXT_STAGE = {"plan_queries": "retrieving", "retrieve": "drafting", "draft": "checking"}
 MAX_COMPANY_NAME = 60  # an uncovered company's name comes from the model: cut, shown as text only
+
+
+# A company name as the model gave it is shown only if it looks like one: letters, digits, spaces and a few
+# punctuation marks, and no advice wording (S10, A12). Anything else becomes "that company".
+_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .,&'()-]{0,59}")
+
+
+_ACTION_WORDS = frozenset(
+    "buy sell hold short invest investing recommend recommended now should must".split()
+    + "ignore click visit call".split()
+)
+
+
+def _shown_name(name: str) -> str:
+    words = name.casefold().replace("-", " ").split()
+    plain = _NAME_RE.fullmatch(name) and len(words) <= 6 and not _ACTION_WORDS.intersection(words)
+    return name if plain and not contains_advice(name) else "that company"
 
 
 def _status(stage: str, text: str) -> dict[str, Any]:
@@ -276,7 +294,7 @@ class Agent:
                 break
             yield _status(stage, texts[stage])
         if not_covered:
-            text = NOT_COVERED_TEXT.format(covered=COVERED_NAMES, other=not_covered)
+            text = NOT_COVERED_TEXT.format(covered=COVERED_NAMES, other=_shown_name(not_covered))
             yield {"type": "summary", "text": text}
             try:
                 yield _done("not_covered", None, message, note)
@@ -317,8 +335,8 @@ class Agent:
     def _steps(
         self, ticker: str, question: str, history: list[tuple[str, str]]
     ) -> Generator[str, None, tuple[Note, str, str | None]]:
-        """Run the graph, yielding the next stage as nodes finish; return the note and the question answered
-        (rewritten when there is history)."""
+        """Run the graph, yielding the next stage as nodes finish; return the note, the question answered
+        (rewritten when there is history) and the uncovered company a chat message asked about, if any."""
         began = time.monotonic()
         before = (self.chat.usage.prompt_tokens, self.chat.usage.completion_tokens, self.chat.usage.cost)
         retries_before = self.chat.usage.parse_retries

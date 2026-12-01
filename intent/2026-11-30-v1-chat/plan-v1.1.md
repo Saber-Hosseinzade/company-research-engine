@@ -121,3 +121,6 @@ recorded in the contract and in Results. Cost: one turn, about $0.002.
   `other_company` of "null"/"None" is ignored; "AWS" and "Amazon Web Services" now resolve to AMZN (also in
   chat resolution); the not_covered turn logs `status=not_covered`. The contract's v1 section states the
   figure changes (they apply to schema version 1 too), and spec R18 says so.
+- **PR #30 review:** the model-supplied company name in the `not_covered` text is shown only when it looks like
+  a plain name (letters, digits, spaces and `. , & ' ( ) -`, up to 60 characters and 6 words, no action words
+  such as buy, sell or now, and no advice wording); otherwise "that company". Tests for both cases.

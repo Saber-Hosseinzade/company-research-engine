@@ -114,6 +114,7 @@ V1.1 (amended 2026-12-01 from the portfolio staging report; plan-v1.1.md):
   question about that company only. Figure units are not doubled ("65.5%", not "65.5% %"), and dollar
   figures show "$" in claim text; these two apply to schema version 1 notes as well (contract doc, v1
   Response section).
+
 ## Design
 
 **Flow (schema version 2):**

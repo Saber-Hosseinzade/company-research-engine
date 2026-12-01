@@ -50,9 +50,8 @@ REPLY_FILLER = frozenset(
 )
 
 COVERED_NAMES = ", ".join(COMPANY_NAMES[t] for t in TICKERS[:-1]) + f" and {COMPANY_NAMES[TICKERS[-1]]}"
-_COVERED = COVERED_NAMES
-WHICH_COMPANY = f"Which company do you mean? I can answer from the 10-K filings of {_COVERED}."
-ONE_COMPANY = f"I can answer about one company at a time. Which one first? I cover {_COVERED}."
+WHICH_COMPANY = f"Which company do you mean? I can answer from the 10-K filings of {COVERED_NAMES}."
+ONE_COMPANY = f"I can answer about one company at a time. Which one first? I cover {COVERED_NAMES}."
 
 
 @dataclass(frozen=True)
