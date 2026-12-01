@@ -81,6 +81,9 @@ The response body (`response`, a stream) is the note as JSON:
   number.
 - `computed` names the calculation (for example `percent_change(f1, f2)`) when code computed a figure from
   cited inputs.
+- Since v1.1 (2026-12-01), for both schema versions: a computed percentage or ratio carries "%" or "x" in
+  its `value` and has `unit: null` (it was "%" / "x"); in claim `text`, a dollar figure shows "$" even
+  when the filing printed it only in the column header. `figures` keep the value as printed.
 - `disclaimer` must be shown with every note. The note is analysis of public filings, written by a
   language model and checked in code; it is not investment advice.
 - `dropped` counts claims removed by the validator, by reason; it is informational.
@@ -143,9 +146,9 @@ such as the string `"1"`, `2.0` or `true`, is rejected with 422. In responses, a
 the string `"1"`.
 
 - `conversation_id`: created by the caller, one per chat. 33–100 characters of letters, digits, `-` and
-  `_`, starting with a letter or digit; use at least 128 random bits (for example `"chat-" +` a UUID's 32
-  hex characters). It must carry no user identity. Anyone with the caller role and this ID can continue
-  the conversation, so treat it as a secret.
+  `_`, starting with a letter or digit, with at least 128 random bits: for example `"chat-"` + 32 hex
+  characters from 16 random bytes (a UUID has only 122 random bits). It must carry no user identity.
+  Anyone with the caller role and this ID can continue the conversation, so treat it as a secret.
 - `message`: 1–1,000 characters after trimming. Name the company in the message ("NVIDIA", "Alphabet",
   "AMZN"); without one, the conversation's last company is used. One company per message.
 - Send one message at a time per conversation; wait for `done` (or `error`) before the next.
@@ -163,12 +166,22 @@ The body is `text/event-stream`. Each event is one line `data: <JSON>` followed 
      more than one named). The text is fixed and lists the covered companies. Reply with the company
      ("NVIDIA") and the pending question is answered; or
    - `{"type": "summary", "text": "..."}` (optional), then one `{"type": "claim", "claim": {...}}` per
-     claim. A claim has the same shape as in schema version 1 (text, citations with `url`, figures).
-3. `{"type": "done", "status": "answered" | "not_found" | "clarify", "ticker": "NVDA" | null,
+     claim. A claim has the same shape as in schema version 1 (text, citations with `url`, figures); or
+   - (since v1.1) for a message about a company outside the five, in a conversation already about a
+     covered one ("Tesla revenue?" after NVIDIA): one `summary` with fixed text ("I can only answer from the
+     10-K filings of …; Tesla is not covered."), then `done` with `status: "not_covered"`, `ticker: null`
+     and `question` = the message. Nothing is searched, and the conversation's company stays the same. The
+     uncovered name comes from the model; code shows it only when it looks like a plain company name (up
+     to 60 characters and 6 words, no action words), otherwise "that company". Show it as text only.
+3. `{"type": "done", "status": "answered" | "not_found" | "clarify" | "not_covered", "ticker": "NVDA" | null,
    "question": "...", "disclaimer": "...", "dropped": {...}, "run": {...} | null}`. It is always the last
    event of a successful turn. `question` is the question that was answered: a follow-up such as "and the
    year before?" comes back rewritten ("What was NVIDIA's total revenue in fiscal 2025?"). Show the
    `disclaimer` with every answer.
+
+Figures (since v1.1): a computed percentage or ratio carries its sign in the value ("65.5%", "1.23x") and
+has no `unit`; in claim text, a dollar figure shows "$" even when the filing printed it only in the column
+header (`figures` keep the value as printed).
 
 Every claim and the summary are sent only after code has checked them against the filing pages, and after
 any re-draft, so nothing sent is ever withdrawn. Claims therefore arrive together at the end of the turn;
@@ -178,6 +191,8 @@ the `status` events cover the wait. Render all text as text, and allow only `htt
 
 - Invalid input (bad `conversation_id`, empty or too long `message`, unknown `schema_version`, extra
   fields) is rejected before the stream starts: `RuntimeClientError` with status 422, as in schema version 1.
+  The status is read from AWS's error message text ("Received error (422) from runtime"); if AWS rewords
+  it, treat an unreadable status as a failure and offer a retry.
 - A failure after the stream has started is one event, `{"type": "error", "code": 502 | 503 | 500,
   "message": "..."}`, and then the stream ends. The codes mean the same as in schema version 1. Nothing is
   remembered for that turn; the user can send the message again.
@@ -188,6 +203,10 @@ the `status` events cover the wait. Render all text as text, and allow only `htt
   last 3 turns to resolve the company and rewrite follow-ups.
 - A turn is remembered right after `done` is sent, also when the caller closes the stream at that point.
   If the write fails, the answer stands but the next message won't see that turn.
+- Closing the stream early does not stop the turn (measured 2026-12-01 on AgentCore: the stream closed
+  after the first event at 2.7 s; the agent still finished in 6.9 s, the model run was paid, and the turn
+  was remembered). After a lost connection, don't send the next message on the same conversation while
+  that turn may still be running; ending the chat and offering a new one avoids an overlap.
 - Nothing about the user is stored: only the conversation ID, the messages and the answers.
 
 ### Latency and cost

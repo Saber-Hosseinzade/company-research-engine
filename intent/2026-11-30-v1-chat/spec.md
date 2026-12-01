@@ -23,7 +23,7 @@ Contract (schema version 2, next to schema version 1):
     `Claim`) and one `done`;
   - `clarify` is also followed by `done`.
 
-  `done` carries `status` (`answered`, `not_found` or `clarify`), `ticker` (or null), `disclaimer`,
+  `done` carries `status` (`answered`, `not_found`, `clarify` or, since v1.1, `not_covered`), `ticker` (or null), `disclaimer`,
   `dropped` and `run` (as in v1, no text). It is the last event.
 - R4. A failure after the stream has started becomes one `error` event (`code` 502, 503 or 500, and the v1
   message text) followed by the end of the stream. It is never an HTTP status mid-stream. Invalid input is
@@ -102,6 +102,18 @@ C3, streaming and deploy:
   - `make eval-v0` still runs to completion (scores recorded, not targeted);
   - the portfolio app's staging chat shows one follow-up that relies on the earlier turn, plus one
     clarify, with checked claims (this includes roadmap 3's R14).
+
+
+V1.1 (amended 2026-12-01 from the portfolio staging report; plan-v1.1.md):
+
+- R18. A chat message about a company outside the five, in a conversation already about a covered company
+  ("Tesla revenue in 2025?" after NVIDIA), is not searched in the covered company's filings. The planning
+  step names the other company; the turn sends a `summary` with fixed text listing the covered companies,
+  then `done` with `status: "not_covered"` and `ticker: null`, with no retrieval or draft. Memory keeps the
+  previous focus. Schema version 1 never returns it. After a two-company clarify, the reply's company gets a
+  question about that company only. Figure units are not doubled ("65.5%", not "65.5% %"), and dollar
+  figures show "$" in claim text; these two apply to schema version 1 notes as well (contract doc, v1
+  Response section).
 
 ## Design
 
