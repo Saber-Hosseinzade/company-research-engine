@@ -28,6 +28,20 @@ Intent (64f2898) and spec (4a6aa69) are committed. This plan becomes `plan.md` i
 - **HTTP via `httpx`** (`uv add httpx`; already in the image through `openai`). Rate limit: minimum 0.2 s
   between requests under a lock.
 
+## Departures found while building
+
+- **`TurnPlan` lives in `app.turn`, not `app.prompts`:** `app.prompts` → `app.xbrl` → `app.companies` →
+  `app.company` → `app.prompts` was an import cycle. `app.turn` imports `_neutral` from `app.prompts`.
+- **Ratios are named metrics** (`gross_margin`, `operating_margin`, `net_margin`, `rd_to_revenue`,
+  `free_cash_flow`) next to the 17 base metrics; `operation: "ratio"` is accepted and answered as a value.
+- **Page citations (R20) read the database only for the ingested companies' CIKs** (or once the process has
+  read the stored filings for a text turn), so a figure question about any other company never wakes a
+  paused Aurora. The check uses the company's CIK, not the accession prefix (filing agents file some
+  10-Ks, e.g. Meta's 2026 10-K is `0001628280-…`).
+- **Name prefixes need 3+ characters** ("on" is not ON Semiconductor).
+- **`app.memory` is unchanged:** the `ticker` metadata already holds any string; a test covers
+  "TSLA,AAPL".
+
 ## Files that change
 
 New:

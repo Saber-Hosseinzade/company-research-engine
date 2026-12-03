@@ -381,7 +381,9 @@ def test_cache_drops_least_recently_used(monkeypatch: pytest.MonkeyPatch) -> Non
 
 def test_page_citation_when_the_filing_is_stored() -> None:
     pages = {K25: [(40, "Net revenue\t13,000\t10,000"), (51, "Total revenue 13,000 10,000 (in millions)")]}
-    (claim,) = figures(pages=pages.get).claims([ACME], "revenue", [annual(2025)], "value")
+    (claim,) = figures(pages=lambda cik, accession: pages.get(accession)).claims(
+        [ACME], "revenue", [annual(2025)], "value"
+    )
     page = claim.citations[-1]
     assert (
         isinstance(page, PageCitation) and page.page == 40 and page.excerpt == "Net revenue\t13,000\t10,000"

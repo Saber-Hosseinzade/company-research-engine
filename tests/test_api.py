@@ -14,6 +14,7 @@ from app.agent import Agent
 from app.api import STATIC, AgentFactory, PageLookup, agent_factory, app, chat_memory, highlight, page_lookup
 from app.llm import ModelNotConfigured, ModelOutputError
 from app.note import Citation, Claim, Note
+from app.sec import SecNotConfigured, SecUnavailable
 from app.store import DatabaseUnavailable, PageView
 
 NOTE = Note(
@@ -57,6 +58,13 @@ class FakeAgent:
         if self.error is not None:
             raise self.error
         yield from CHAT_EVENTS[1:]
+
+    def chat_events_v3(self, conversation_id: str, message: str, memory: Any) -> Iterator[dict[str, Any]]:
+        self.calls.append(("v3", message))
+        yield {"type": "status", "stage": "resolving", "text": "Reading the conversation"}
+        if self.error is not None:
+            raise self.error
+        yield {"type": "done", "status": "answered", "ticker": "TSLA", "tickers": ["TSLA"]}
 
 
 class Factory:
@@ -364,3 +372,57 @@ def test_a_malformed_chat_body_gets_422_even_when_memory_is_unavailable(client: 
     use(Factory())
     app.dependency_overrides[chat_memory] = lambda: broken
     assert client.post("/invocations", json=chat_body(conversation_id="short")).status_code == 422
+
+
+# --- schema version 3 (XBRL spec R1) ---
+
+
+def test_schema_version_3_streams_the_v3_turn(client: TestClient) -> None:
+    factory = Factory()
+    use(factory)
+    app.dependency_overrides[chat_memory] = lambda: lambda: object()
+    response = client.post("/invocations", json=chat_body(schema_version=3, message="Tesla revenue?"))
+    assert response.status_code == 200 and response.headers["content-type"].startswith("text/event-stream")
+    assert sse(response)[-1]["tickers"] == ["TSLA"]
+    assert factory.agents[0].calls == [("v3", "Tesla revenue?")]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        chat_body(schema_version=3, conversation_id="short"),
+        chat_body(schema_version=3, message=" "),
+        chat_body(schema_version=3, extra=1),
+        chat_body(schema_version=4),
+        chat_body(schema_version=3.0),
+    ],
+)
+def test_invalid_v3_requests_get_422(client: TestClient, body: dict[str, Any]) -> None:
+    factory = Factory()
+    use(factory)
+    assert client.post("/invocations", json=body).status_code == 422
+    assert factory.agents == []
+
+
+@pytest.mark.parametrize(
+    "error, code",
+    [
+        (SecUnavailable("down"), 503),
+        (SecNotConfigured("unset"), 503),
+        (ModelOutputError("bad"), 502),
+    ],
+)
+def test_v3_failure_mid_stream_is_an_error_event(client: TestClient, error: Exception, code: int) -> None:
+    use(Factory(error))
+    app.dependency_overrides[chat_memory] = lambda: lambda: object()
+    events = sse(client.post("/invocations", json=chat_body(schema_version=3)))
+    assert events[-1]["type"] == "error" and events[-1]["code"] == code
+
+
+def test_page_lookup_never_reads_the_database_for_other_companies(monkeypatch: pytest.MonkeyPatch) -> None:
+    class NoConn:
+        def execute(self, *a: Any) -> Any:
+            raise AssertionError("database read")
+
+    monkeypatch.setattr(api, "stored_if_loaded", lambda: None)
+    assert api._pages(cast(Any, NoConn()), 1318605, "0001628280-26-000001") is None  # Tesla

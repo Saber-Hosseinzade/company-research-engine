@@ -190,3 +190,17 @@ def test_history_reads_at_most_five_pages(caplog: pytest.LogCaptureFixture) -> N
     memory.history(CID)
     assert len(client.listed) == 5  # 8 events, 1 per page, capped
     assert "memory read capped" in caplog.text
+
+
+def test_two_tickers_round_trip_as_the_focus() -> None:
+    """Schema version 3 stores a comparison's tickers comma-separated in the ticker key (XBRL R21)."""
+    memory = InMemoryChatMemory()
+    memory.record(
+        "c" * 40,
+        "Compare Tesla and Apple revenue",
+        "...",
+        ticker="TSLA,AAPL",
+        status="answered",
+        pending=None,
+    )
+    assert memory.history("c" * 40).focus == "TSLA,AAPL"

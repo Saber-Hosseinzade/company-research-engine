@@ -29,10 +29,26 @@ from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.agent import Agent, ScopeError, check_message, check_scope
+from app.companies import RegistryProvider
 from app.llm import ModelNotConfigured, ModelOutputError
 from app.memory import ChatMemory, get_memory
 from app.note import Note
-from app.store import DatabaseUnavailable, PageView, page_view
+from app.sec import SecNotConfigured, SecUnavailable, get_sec_client
+from app.store import (
+    Conn,
+    DatabaseUnavailable,
+    PageView,
+    filing_pages,
+    page_view,
+    stored_filings,
+    stored_if_loaded,
+)
+from app.xbrl import FactsCache, Figures
+
+# CIKs of the companies `make ingest` loads (NVDA, AMD, META, GOOG, AMZN): only their filings can be stored
+# without the database having been read in this process (XBRL R20).
+INGESTED_CIKS = frozenset({1045810, 2488, 1326801, 1652044, 1018724})
+
 
 log = logging.getLogger(__name__)
 # Uvicorn configures only its own loggers; this shows the app's id/count/timing lines (R17).
@@ -50,11 +66,11 @@ class ResearchRequest(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    """Schema version 2 (V1 chat spec R1, R2)."""
+    """Schema version 2 (V1 chat spec R1, R2), or 3 (XBRL spec R1): the same body rules."""
 
     model_config = ConfigDict(extra="forbid")
 
-    schema_version: Literal[2]
+    schema_version: Literal[2, 3]
     conversation_id: str = Field(min_length=33, max_length=100, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
     message: str
 
@@ -68,7 +84,38 @@ def db_agent() -> Iterator[Agent]:
 
     chat, embedder = get_chat(), get_embedder()
     with connect() as conn:
-        yield Agent(chat=chat, retriever=DbRetriever(conn, embedder), sources=DbSources(conn))
+        yield Agent(
+            chat=chat,
+            retriever=DbRetriever(conn, embedder),
+            sources=DbSources(conn),
+            registry=_registry().get,
+            figures=Figures(_facts_cache(), pages=lambda cik, accession: _pages(conn, cik, accession)),
+            stored=lambda: stored_filings(conn).tickers,
+        )
+
+
+@lru_cache(maxsize=1)
+def _registry() -> RegistryProvider:
+    return RegistryProvider(get_sec_client())
+
+
+@lru_cache(maxsize=1)
+def _facts_cache() -> FactsCache:
+    from app.config import get_settings
+
+    return FactsCache(get_sec_client(), ttl=get_settings().xbrl_cache_seconds)
+
+
+def _pages(conn: Conn, cik: int, accession: str) -> list[tuple[int, str]] | None:
+    """A stored filing's pages for a page citation (XBRL R20). The database is read only when it is known
+    to hold the filing, or for the companies ingested by `make ingest` (TICKERS), so a figure question about
+    any other company never wakes a paused database."""
+    known = stored_if_loaded()
+    if known is not None:
+        return filing_pages(conn, accession) if accession in known.accessions else None
+    if cik not in INGESTED_CIKS:
+        return None
+    return filing_pages(conn, accession) if accession in stored_filings(conn).accessions else None
 
 
 def db_page(accession: str, page: int) -> PageView | None:
@@ -131,9 +178,9 @@ def invocations(
 ) -> Note | StreamingResponse:
     """`schema_version: 2`: a chat turn as server-sent events (V1 chat). Otherwise schema version 1."""
     version = body.get("schema_version", 1)
-    if type(version) is not int or version not in (1, 2):  # exactly the integer: not "1", 2.0 or true
-        raise HTTPException(422, "schema_version must be the integer 1 or 2")
-    if version == 2:
+    if type(version) is not int or version not in (1, 2, 3):  # exactly the integer: not "1", 2.0 or true
+        raise HTTPException(422, "schema_version must be the integer 1, 2 or 3")
+    if version in (2, 3):
         return chat(_parse(ChatRequest, body), factory, memory())
     return answer(_parse(ResearchRequest, body), factory, "invocations")
 
@@ -153,6 +200,8 @@ CHAT_ERRORS: list[tuple[type[Exception], int, str]] = [
     (ModelOutputError, 502, "The model returned output that could not be read."),
     (ModelNotConfigured, 503, "The model is not configured on the server."),
     (DatabaseUnavailable, 503, "The filings database is not reachable."),
+    (SecUnavailable, 503, "SEC's data is not reachable."),
+    (SecNotConfigured, 503, "SEC access is not configured on the server."),
 ]
 
 
@@ -167,7 +216,8 @@ def chat(body: ChatRequest, factory: AgentFactory, memory: ChatMemory) -> Stream
         began, outcome, sent = time.monotonic(), "done", 0
         try:
             with factory() as agent:
-                for event in agent.chat_events(body.conversation_id, message, memory):
+                turn = agent.chat_events_v3 if body.schema_version == 3 else agent.chat_events
+                for event in turn(body.conversation_id, message, memory):
                     sent += 1
                     yield _sse(event)
         except Exception as exc:

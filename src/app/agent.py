@@ -15,18 +15,20 @@ kept in `app.memory`. `answer` (schema version 1) is unchanged.
 import logging
 import re
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from typing import Any, Literal, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
+from app import companies as registry_mod
+from app.companies import Company, NotCovered, Registry
 from app.company import COVERED_NAMES, Clarify, companies_in, resolve
 from app.draft import Draft
 from app.edgar import ALIASES, TICKERS
 from app.llm import ChatModel, ModelOutputError
 from app.memory import ChatMemory
-from app.note import Claim, Note, RunMeta
+from app.note import Claim, ClaimV3, Note, RunMeta, claim_v3
 from app.policy import DISCLAIMER, contains_advice
 from app.prompts import (
     CHAT_PLAN_SYSTEM,
@@ -43,7 +45,10 @@ from app.prompts import (
     retry_feedback,
 )
 from app.retrieve import RetrievedPage, Retriever
+from app.sec import SecNotFound
+from app.turn import TURN_PLAN_SYSTEM, TURN_PROMPT_VERSION, TurnPlan, turn_plan_user
 from app.validate import Sources, validate
+from app.xbrl import FIGURES, Figures, NoFigures
 
 log = logging.getLogger(__name__)
 
@@ -171,23 +176,32 @@ class Agent:
     chat: ChatModel
     retriever: Retriever
     sources: Sources
+    # Schema version 3 (XBRL spec): SEC's company list, the figures path and the stored companies' tickers.
+    registry: Callable[[], Registry] | None = None
+    figures: Figures | None = None
+    stored: Callable[[], frozenset[str]] | None = None
 
     def __post_init__(self) -> None:
+        self._graph = self._compile("plan_queries")
+        self._text_graph = self._compile("retrieve")  # v3: the turn plan already wrote the queries (R22)
+
+    def _compile(self, entry: str) -> Any:
         graph = StateGraph(State)
-        graph.add_node("plan_queries", self._plan)
+        if entry == "plan_queries":
+            graph.add_node("plan_queries", self._plan)
+            graph.add_conditional_edges(
+                "plan_queries",
+                lambda st: "finish" if st.get("not_covered") else "retrieve",
+                {"retrieve": "retrieve", "finish": END},
+            )
         graph.add_node("retrieve", self._retrieve)
         graph.add_node("draft", self._draft)
         graph.add_node("validate", self._validate)
-        graph.add_edge(START, "plan_queries")
-        graph.add_conditional_edges(
-            "plan_queries",
-            lambda st: "finish" if st.get("not_covered") else "retrieve",
-            {"retrieve": "retrieve", "finish": END},
-        )
+        graph.add_edge(START, entry)
         graph.add_edge("retrieve", "draft")
         graph.add_edge("draft", "validate")
         graph.add_conditional_edges("validate", self._after_validate, {"draft": "draft", "finish": END})
-        self._graph = graph.compile()
+        return graph.compile()
 
     # --- nodes ---
 
@@ -333,7 +347,11 @@ class Agent:
         return ChatTurn(done["status"], done["ticker"], done["question"], note=note)
 
     def _steps(
-        self, ticker: str, question: str, history: list[tuple[str, str]]
+        self,
+        ticker: str,
+        question: str,
+        history: list[tuple[str, str]],
+        queries: list[str] | None = None,
     ) -> Generator[str, None, tuple[Note, str, str | None]]:
         """Run the graph, yielding the next stage as nodes finish; return the note, the question answered
         (rewritten when there is history) and the uncovered company a chat message asked about, if any."""
@@ -345,8 +363,11 @@ class Agent:
         start: State = {"ticker": ticker, "question": question}
         if history:
             start["history"] = history
+        if queries is not None:
+            start["queries"] = queries
+        graph = self._graph if queries is None else self._text_graph
         state: dict[str, Any] = dict(start)
-        for chunk in self._graph.stream(start, stream_mode="updates"):
+        for chunk in graph.stream(start, stream_mode="updates"):
             for node, update in chunk.items():
                 state.update(update or {})
                 if node in NEXT_STAGE and not state.get("not_covered"):
@@ -378,3 +399,170 @@ class Agent:
             note.run.seconds,
         )
         return note, state.get("question", question), state.get("not_covered") or None
+
+    # --- schema version 3 (XBRL spec R1-R3, R9-R11, R18-R22) ---
+
+    def chat_events_v3(
+        self, conversation_id: str, message: str, memory: ChatMemory
+    ) -> Generator[dict[str, Any]]:
+        """One schema version 3 chat turn as events: one plan call, then code resolves and routes it.
+
+        Figures come from SEC's XBRL data for any SEC filer; text questions go through the 10-K graph when the
+        company's filings are stored. The turn is written to memory after `done`, as in version 2.
+        """
+        if self.registry is None or self.figures is None or self.stored is None:
+            raise RuntimeError("schema version 3 needs the registry, figures and stored providers")
+        message = check_message(message)
+        began = time.monotonic()
+        before = (self.chat.usage.prompt_tokens, self.chat.usage.completion_tokens, self.chat.usage.cost)
+        yield _status("resolving", "Reading the conversation")
+        history = memory.history(conversation_id)
+        yield _status("planning", "Understanding the question")
+        plan = self.chat.structured(
+            TURN_PLAN_SYSTEM, turn_plan_user(message, history.turns), TurnPlan, "turn_plan"
+        )
+        question = plan.standalone_question.strip() or message
+
+        def run_meta(note: Note | None = None) -> RunMeta:
+            run = note.run if note and note.run else RunMeta(model=self.chat.model)
+            return run.model_copy(
+                update={
+                    "prompt_version": f"{TURN_PROMPT_VERSION}+{run.prompt_version}"
+                    if run.prompt_version
+                    else TURN_PROMPT_VERSION,
+                    "prompt_tokens": self.chat.usage.prompt_tokens - before[0],
+                    "completion_tokens": self.chat.usage.completion_tokens - before[1],
+                    "cost": round(self.chat.usage.cost - before[2], 6),
+                    "seconds": round(time.monotonic() - began, 2),
+                }
+            )
+
+        def finish(
+            status: str,
+            tickers: tuple[str, ...],
+            asked: str,
+            said: str,
+            pending: str | None = None,
+            note: Note | None = None,
+        ) -> Generator[dict[str, Any]]:
+            try:
+                yield _done_v3(status, tickers, asked, run_meta(note), note)
+            finally:  # also when the caller closes the stream right after done
+                _record(memory, conversation_id, message, said, ",".join(tickers) or None, status, pending)
+
+        if plan.kind == "advice":
+            yield {"type": "summary", "text": ADVICE_TEXT}
+            yield from finish("not_found", (), question, ADVICE_TEXT)
+            return
+        texts = [t for turn in history.turns for t in turn]
+        focus = tuple(t for t in (history.focus or "").split(",") if t)
+        resolved = registry_mod.resolve(
+            self.registry(), plan.companies, message, texts, focus, history.pending, question
+        )
+        if isinstance(resolved, Clarify):
+            yield {"type": "clarify", "text": resolved.text}
+            yield from finish("clarify", (), resolved.pending, resolved.text, pending=resolved.pending)
+            return
+        if isinstance(resolved, NotCovered):
+            yield {"type": "summary", "text": resolved.text}
+            yield from finish("not_covered", (), message, resolved.text)
+            return
+        companies = resolved.companies
+        tickers = tuple(c.ticker for c in companies)
+        question = resolved.question
+
+        if plan.kind == "figures" and plan.metrics and all(m in FIGURES for m in plan.metrics):
+            names = " and ".join(c.name for c in companies)
+            yield _status("retrieving", f"Reading SEC's XBRL figures for {names}")
+            claims: list[ClaimV3] = []
+            missing = ""
+            for metric in plan.metrics:
+                try:
+                    claims += self.figures.claims(companies, metric, plan.periods, plan.operation)
+                except NoFigures as exc:
+                    missing = missing or exc.text
+                except SecNotFound:
+                    missing = missing or NO_XBRL_TEXT.format(name=names)
+            log.info(
+                "figures tickers=%s metrics=%s claims=%d missing=%s",
+                ",".join(tickers),
+                ",".join(plan.metrics),
+                len(claims),
+                bool(missing),
+            )
+            if not claims:
+                yield {"type": "summary", "text": missing}
+                yield from finish("not_found", tickers, question, missing)
+                return
+            for claim in claims:
+                yield {"type": "claim", "claim": claim.model_dump()}
+            said = "\n".join(c.text for c in claims)
+            yield from finish("answered", tickers, question, said)
+            return
+
+        # Text path (R11, R22): one company whose 10-K pages are stored.
+        if len(companies) > 1:
+            yield {"type": "clarify", "text": ONE_COMPANY_TEXT}
+            yield from finish("clarify", (), question, ONE_COMPANY_TEXT, pending=question)
+            return
+        (company,) = companies
+        stored = self.stored()
+        ticker = next((t for t in company.tickers if t in stored), None)
+        if ticker is None:
+            text = NOT_LOADED_TEXT.format(name=company.name)
+            yield {"type": "summary", "text": text}
+            yield from finish("not_covered", tickers, question, text)
+            return
+        texts_by_stage = _stage_texts(company)
+        yield _status("retrieving", texts_by_stage["retrieving"])
+        queries = [question, *[q.strip() for q in plan.queries if q.strip()][:4]]
+        steps = self._steps(ticker, question, [], queries=queries)
+        while True:
+            try:
+                stage = next(steps)
+            except StopIteration as stop:
+                note = stop.value[0]
+                break
+            yield _status(stage, texts_by_stage[stage])
+        if note.summary:
+            yield {"type": "summary", "text": note.summary}
+        for claim in note.claims:
+            yield {"type": "claim", "claim": claim_v3(claim).model_dump()}
+        parts = [note.summary, *(c.text for c in note.claims)] if note.status == "answered" else []
+        text = "\n".join(t for t in parts if t) or NOT_FOUND_TEXT
+        yield from finish(note.status, (ticker,), question, text, note=note)
+
+
+ADVICE_TEXT = (
+    "I can't give investment advice (buy, sell or hold, price targets or ratings). I can answer questions "
+    "about a company's reported figures and filings."
+)
+ONE_COMPANY_TEXT = "I can answer questions about filing text for one company at a time. Which one first?"
+NOT_LOADED_TEXT = (
+    "I can answer figure questions about {name} (revenue, profit, cash flow and the like), but its filing "
+    "text isn't loaded yet."
+)
+NO_XBRL_TEXT = "SEC has no XBRL figures for {name}."
+
+
+def _stage_texts(company: Company) -> dict[str, str]:
+    return {
+        "retrieving": f"Finding {company.name}'s 10-K pages",
+        "drafting": "Drafting the answer from the cited pages",
+        "checking": "Checking every citation and figure against the filings",
+    }
+
+
+def _done_v3(
+    status: str, tickers: tuple[str, ...], question: str, run: RunMeta, note: Note | None
+) -> dict[str, Any]:
+    return {
+        "type": "done",
+        "status": status,
+        "ticker": tickers[0] if tickers else None,
+        "tickers": list(tickers),
+        "question": question,
+        "disclaimer": DISCLAIMER,
+        "dropped": dict(note.dropped) if note else {},
+        "run": run.model_dump(),
+    }

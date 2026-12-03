@@ -398,7 +398,8 @@ class Figures:
     """Answers figure questions for one or two companies from SEC's data."""
 
     cache: FactsCache
-    pages: Callable[[str], list[tuple[int, str]] | None] = lambda accession: None  # stored filing pages (R20)
+    # A stored filing's pages by (company CIK, accession), or None (R20).
+    pages: Callable[[int, str], list[tuple[int, str]] | None] = lambda cik, accession: None
     _facts: dict[int, CompanyFacts] = field(default_factory=dict)
 
     def facts(self, company: Company) -> CompanyFacts:
@@ -490,6 +491,7 @@ class Figures:
         if o.computed:
             text += f" Computed as {o.computed}."
         return self._with_page(
+            company.cik,
             ClaimV3(
                 text=text, citations=_citations(company.cik, o), figures=[_figure(o.value, metric.kind, o)]
             ),
@@ -534,12 +536,12 @@ class Figures:
                 )
         return [first, second]
 
-    def _with_page(self, claim: ClaimV3, o: Observation, kind: Kind) -> ClaimV3:
+    def _with_page(self, cik: int, claim: ClaimV3, o: Observation, kind: Kind) -> ClaimV3:
         """Add a page citation when the fact's filing is stored and code finds the value printed (R20)."""
         if o.computed or kind == "shares":
             return claim
         fact = o.sources[0]
-        pages = self.pages(fact.accn)
+        pages = self.pages(cik, fact.accn)
         if not pages:
             return claim
         found = find_on_pages(o.value, kind, pages)
