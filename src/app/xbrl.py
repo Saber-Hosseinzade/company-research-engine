@@ -1,0 +1,594 @@
+"""Figures from SEC's companyfacts data (XBRL spec R13-R20). Code only: no model call.
+
+- A fixed metric map names, per metric, an ordered list of concepts; for each period the first concept with
+  a fact is used, so a company's switch between tags over the years is followed (R14).
+- Periods come from each fact's start and end. A period's fiscal label is the `fy`/`fp` of the earliest
+  filing that reported it: its own 10-Q or 10-K; later filings repeat it as a comparative (R15).
+- Several values for one period: the latest filed is used, and an earlier different value is noted (R16).
+- Changes, ratios and comparisons are computed here; claims are written from fixed templates (R17, R18).
+- A period SEC has no figure for is "not found", naming the latest period held; another period is never
+  used instead (R19).
+"""
+
+import logging
+import threading
+import time
+from collections import OrderedDict
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from app.citations import figure_in_text
+from app.companies import Company
+from app.note import ClaimV3, FigureV3, PageCitation, XbrlCitation
+from app.sec import FACTS_URL, Fact, SecClient, SecUnavailable
+
+log = logging.getLogger(__name__)
+
+MAX_CACHED = 200
+QUARTER_DAYS = range(84, 99)  # 13 or 14 weeks
+YEAR_DAYS = range(350, 379)  # 52 or 53 weeks
+COMPARE_GAP_DAYS = 31
+
+Kind = Literal["usd", "per_share", "shares"]
+UNITS: dict[Kind, str] = {"usd": "USD", "per_share": "USD/shares", "shares": "shares"}
+
+
+@dataclass(frozen=True)
+class Metric:
+    label: str
+    kind: Kind
+    instant: bool  # a balance-sheet figure at a date, not over a period
+    concepts: tuple[str, ...]  # "taxonomy:Name", in order of preference
+
+
+METRICS: dict[str, Metric] = {
+    "revenue": Metric(
+        "revenue",
+        "usd",
+        False,
+        (
+            "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax",
+            "us-gaap:Revenues",
+            "us-gaap:SalesRevenueNet",
+            "us-gaap:RevenueFromContractWithCustomerIncludingAssessedTax",
+            "us-gaap:RevenuesNetOfInterestExpense",
+        ),
+    ),
+    "cost_of_revenue": Metric(
+        "cost of revenue",
+        "usd",
+        False,
+        ("us-gaap:CostOfRevenue", "us-gaap:CostOfGoodsAndServicesSold", "us-gaap:CostOfGoodsSold"),
+    ),
+    "gross_profit": Metric("gross profit", "usd", False, ("us-gaap:GrossProfit",)),
+    "research_and_development": Metric(
+        "research and development expense",
+        "usd",
+        False,
+        (
+            "us-gaap:ResearchAndDevelopmentExpense",
+            "us-gaap:ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost",
+        ),
+    ),
+    "sga": Metric(
+        "selling, general and administrative expense",
+        "usd",
+        False,
+        ("us-gaap:SellingGeneralAndAdministrativeExpense",),
+    ),
+    "operating_income": Metric("operating income", "usd", False, ("us-gaap:OperatingIncomeLoss",)),
+    "net_income": Metric("net income", "usd", False, ("us-gaap:NetIncomeLoss", "us-gaap:ProfitLoss")),
+    "eps_diluted": Metric(
+        "diluted earnings per share", "per_share", False, ("us-gaap:EarningsPerShareDiluted",)
+    ),
+    "eps_basic": Metric("basic earnings per share", "per_share", False, ("us-gaap:EarningsPerShareBasic",)),
+    "operating_cash_flow": Metric(
+        "operating cash flow", "usd", False, ("us-gaap:NetCashProvidedByUsedInOperatingActivities",)
+    ),
+    "capital_expenditures": Metric(
+        "capital expenditures",
+        "usd",
+        False,
+        ("us-gaap:PaymentsToAcquirePropertyPlantAndEquipment", "us-gaap:PaymentsToAcquireProductiveAssets"),
+    ),
+    "cash": Metric(
+        "cash and cash equivalents",
+        "usd",
+        True,
+        (
+            "us-gaap:CashAndCashEquivalentsAtCarryingValue",
+            "us-gaap:CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
+        ),
+    ),
+    "total_assets": Metric("total assets", "usd", True, ("us-gaap:Assets",)),
+    "total_liabilities": Metric("total liabilities", "usd", True, ("us-gaap:Liabilities",)),
+    "stockholders_equity": Metric(
+        "stockholders' equity",
+        "usd",
+        True,
+        (
+            "us-gaap:StockholdersEquity",
+            "us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+        ),
+    ),
+    "long_term_debt": Metric(
+        "long-term debt", "usd", True, ("us-gaap:LongTermDebtNoncurrent", "us-gaap:LongTermDebt")
+    ),
+    "shares_outstanding": Metric(
+        "shares outstanding",
+        "shares",
+        True,
+        ("dei:EntityCommonStockSharesOutstanding", "us-gaap:CommonStockSharesOutstanding"),
+    ),
+}
+
+# Derived figures (R17): a ratio of two metrics in percent, or free cash flow (a difference).
+RATIOS: dict[str, tuple[str, str, str]] = {
+    "gross_margin": ("gross margin", "gross_profit", "revenue"),
+    "operating_margin": ("operating margin", "operating_income", "revenue"),
+    "net_margin": ("net margin", "net_income", "revenue"),
+    "rd_to_revenue": (
+        "research and development as a share of revenue",
+        "research_and_development",
+        "revenue",
+    ),
+}
+FREE_CASH_FLOW = "free_cash_flow"
+FIGURES = (*METRICS, *RATIOS, FREE_CASH_FLOW)  # every metric name a TurnPlan may use
+
+_WANTED = {c for m in METRICS.values() for c in m.concepts}
+
+
+class NoFigures(LookupError):
+    """The figure asked for is not in SEC's data (R19). `text` is fixed text for the user."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(text)
+        self.text = text
+
+
+# --- company facts and their cache (R13) ---
+
+
+@dataclass(frozen=True)
+class CompanyFacts:
+    cik: int
+    has_us_gaap: bool
+    has_ifrs: bool
+    facts: dict[str, list[Fact]]  # concept -> facts in its metric's unit
+
+
+def reduce(raw: Any, cik: int) -> CompanyFacts:
+    """Keep only the concepts in the metric map, in the expected unit, validated (S10, S11)."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("facts"), dict):
+        raise SecUnavailable("companyfacts has an unexpected shape")
+    taxonomies: dict[str, Any] = raw["facts"]
+    units = {c: UNITS[m.kind] for m in METRICS.values() for c in m.concepts}
+    facts: dict[str, list[Fact]] = {}
+    for taxonomy, concepts in taxonomies.items():
+        if not isinstance(concepts, dict):
+            continue
+        for name, body in concepts.items():
+            concept = f"{taxonomy}:{name}"
+            if concept not in _WANTED or not isinstance(body, dict):
+                continue
+            rows = (body.get("units") or {}).get(units[concept]) or []
+            try:
+                facts[concept] = [Fact.model_validate(r) for r in rows]
+            except ValidationError:
+                log.warning("companyfacts concept skipped cik=%d concept=%s", cik, concept)
+    return CompanyFacts(cik, "us-gaap" in taxonomies, "ifrs-full" in taxonomies, facts)
+
+
+class FactsCache:
+    """companyfacts per CIK for `ttl` seconds, at most MAX_CACHED companies (least recently used dropped)."""
+
+    def __init__(self, client: SecClient, ttl: float, clock: Callable[[], float] = time.monotonic) -> None:
+        self._client, self._ttl, self._clock = client, ttl, clock
+        self._lock = threading.Lock()
+        self._items: OrderedDict[int, tuple[float, CompanyFacts]] = OrderedDict()
+
+    def get(self, cik: int) -> CompanyFacts:
+        with self._lock:
+            held = self._items.get(cik)
+            if held and self._clock() - held[0] <= self._ttl:
+                self._items.move_to_end(cik)
+                log.info("facts cache=hit cik=%d", cik)
+                return held[1]
+        facts = reduce(self._client.get_json(FACTS_URL.format(cik=cik), "facts"), cik)  # SecNotFound: 404
+        with self._lock:
+            self._items[cik] = (self._clock(), facts)
+            self._items.move_to_end(cik)
+            while len(self._items) > MAX_CACHED:
+                self._items.popitem(last=False)
+        log.info("facts cache=miss cik=%d concepts=%d", cik, len(facts.facts))
+        return facts
+
+
+# --- periods and values (R15, R16) ---
+
+
+class PeriodRequest(BaseModel):
+    """One period as the turn plan names it (R9)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["annual", "quarter"] = "annual"
+    fiscal_year: int | None = Field(default=None, ge=1990, le=2100)
+    quarter: int | None = Field(default=None, ge=1, le=4)
+    latest: bool = False
+
+
+@dataclass(frozen=True)
+class Observation:
+    """One metric's value for one period, chosen in code."""
+
+    concept: str
+    start: date | None
+    end: date
+    value: Decimal
+    fy: int | None  # from the earliest filing that reported the period
+    fp: str | None
+    sources: tuple[Fact, ...]  # the facts used (two for a computed Q4)
+    first: Decimal | None = None  # an earlier, different value for the period (R16)
+    first_fact: Fact | None = None
+    computed: str | None = None
+
+    @property
+    def type(self) -> str:
+        if self.start is None:
+            return "instant"
+        days = (self.end - self.start).days
+        if days in QUARTER_DAYS:
+            return "quarter"
+        if days in YEAR_DAYS:
+            return "annual"
+        return "ytd"
+
+
+def _d(text: str | None) -> date | None:
+    return date.fromisoformat(text) if text else None
+
+
+def series(company: CompanyFacts, metric: Metric) -> list[Observation]:
+    """Every period the metric has a value for; per period the first concept in the map wins."""
+    chosen: dict[tuple[date | None, date], Observation] = {}
+    for concept in metric.concepts:
+        groups: dict[tuple[date | None, date], list[Fact]] = {}
+        for f in company.facts.get(concept, []):
+            groups.setdefault((_d(f.start), date.fromisoformat(f.end)), []).append(f)
+        for key, facts in groups.items():
+            if key in chosen:
+                continue
+            by_filed = sorted(facts, key=lambda f: (f.filed, f.accn))
+            first, latest = by_filed[0], by_filed[-1]
+            earlier = next((f for f in by_filed if f.val != latest.val), None)
+            chosen[key] = Observation(
+                concept,
+                key[0],
+                key[1],
+                latest.val,
+                first.fy,
+                first.fp,
+                (latest,),
+                earlier.val if earlier else None,
+                earlier,
+            )
+    return sorted(chosen.values(), key=lambda o: (o.end, o.start or o.end))
+
+
+def _q4(annual: Observation, observations: Sequence[Observation]) -> Observation | None:
+    """Q4 = the year minus the nine-month year-to-date that starts with it (R15), marked computed."""
+    nine = next(
+        (o for o in observations if o.type == "ytd" and o.start == annual.start and o.fp == "Q3"),
+        None,
+    )
+    if nine is None or annual.start is None:
+        return None
+    start = nine.end.fromordinal(nine.end.toordinal() + 1)
+    return Observation(
+        annual.concept,
+        start,
+        annual.end,
+        annual.value - nine.value,
+        annual.fy,
+        "Q4",
+        (annual.sources[0], nine.sources[0]),
+        computed="the fiscal year minus the first nine months",
+    )
+
+
+def select(observations: Sequence[Observation], metric: Metric, request: PeriodRequest) -> Observation | None:
+    """The observation for a requested period, or None (R15)."""
+    if metric.instant:
+        wanted_fp = "FY" if request.type == "annual" or request.quarter == 4 else f"Q{request.quarter or ''}"
+        pool = [o for o in observations if o.type == "instant"]
+        if request.type == "quarter" and request.quarter is None:
+            pool = [o for o in pool if o.fp in ("Q1", "Q2", "Q3", "FY")]
+        elif not request.latest or request.type == "annual":
+            pool = [o for o in pool if o.fp == wanted_fp]
+    elif request.type == "annual":
+        pool = [o for o in observations if o.type == "annual"]
+    else:
+        quarters = [o for o in observations if o.type == "quarter" and o.fp in ("Q1", "Q2", "Q3")]
+        derived = [q for a in observations if a.type == "annual" and (q := _q4(a, observations))]
+        quarters += [q for q in derived if q.end not in {o.end for o in quarters}]
+        pool = [o for o in quarters if request.quarter is None or o.fp == f"Q{request.quarter}"]
+    if request.fiscal_year is not None and not request.latest:
+        pool = [o for o in pool if o.fy == request.fiscal_year]
+    return max(pool, key=lambda o: o.end, default=None)
+
+
+# --- text and claims (R17, R18) ---
+
+
+def period_label(o: Observation) -> str:
+    year = f"fiscal year {o.fy}" if o.fy else "the fiscal year"
+    if o.type == "instant":
+        return f"{o.end.isoformat()} (end of {o.fp + ' of ' if o.fp and o.fp != 'FY' else ''}{year})"
+    if o.fp in ("Q1", "Q2", "Q3", "Q4") and o.type == "quarter":
+        return f"{o.fp} of {year} ({_dates(o)})"
+    return f"{year} ({_dates(o)})"
+
+
+def _dates(o: Observation) -> str:
+    return f"{o.start.isoformat() if o.start else '?'} to {o.end.isoformat()}"
+
+
+def amount(value: Decimal, kind: Kind) -> str:
+    """A value as written in claim text (R17): "$13,377 million", "$1.46", "1,636.0 million shares"."""
+    sign = "-" if value < 0 else ""
+    v = abs(value)
+    if kind == "per_share":
+        return f"{sign}${v:,.2f}"
+    if kind == "shares":
+        return f"{sign}{v / Decimal(1_000_000):,.1f} million shares"
+    if v >= 1_000_000_000:
+        return f"{sign}${v / Decimal(1_000_000):,.0f} million"
+    if v >= 1_000_000:
+        return f"{sign}${v / Decimal(1_000_000):,.1f} million"
+    return f"{sign}${v:,.0f}"
+
+
+def _figure(value: Decimal, kind: Kind, o: Observation) -> FigureV3:
+    note = None
+    if o.first is not None and o.first_fact is not None:
+        note = f"first reported {amount(o.first, kind)} in the {o.first_fact.form} filed {o.first_fact.filed}"
+    return FigureV3(
+        value=amount(value, kind), unit=UNITS[kind], period=period_label(o), computed=o.computed, note=note
+    )
+
+
+def filing_index_url(cik: int, accession: str) -> str:
+    return f"https://www.sec.gov/Archives/edgar/data/{cik}/{accession.replace('-', '')}/{accession}-index.htm"
+
+
+def _citations(cik: int, o: Observation) -> list[XbrlCitation]:
+    return [
+        XbrlCitation(
+            accession=f.accn,
+            form=f.form,
+            filing_date=f.filed,
+            url=filing_index_url(cik, f.accn),
+            concept=o.concept,
+            period_start=f.start,
+            period_end=f.end,
+            value=format(f.val, "f"),
+            unit=UNITS[_kind_of(o.concept)],
+        )
+        for f in o.sources
+    ]
+
+
+def _kind_of(concept: str) -> Kind:
+    return next(m.kind for m in METRICS.values() if concept in m.concepts)
+
+
+def _pct(a: Decimal, b: Decimal) -> str:
+    return f"{a / b * 100:,.1f}%"
+
+
+@dataclass
+class Figures:
+    """Answers figure questions for one or two companies from SEC's data."""
+
+    cache: FactsCache
+    pages: Callable[[str], list[tuple[int, str]] | None] = lambda accession: None  # stored filing pages (R20)
+    _facts: dict[int, CompanyFacts] = field(default_factory=dict)
+
+    def facts(self, company: Company) -> CompanyFacts:
+        if company.cik not in self._facts:
+            facts = self.cache.get(company.cik)
+            if not facts.has_us_gaap and facts.has_ifrs:
+                raise NoFigures(f"{company.name} reports under IFRS, which is not supported yet.")
+            self._facts[company.cik] = facts
+        return self._facts[company.cik]
+
+    def observe(self, company: Company, name: str, request: PeriodRequest) -> Observation:
+        metric = METRICS[name]
+        observations = series(self.facts(company), metric)
+        found = select(observations, metric, request)
+        if found is None:
+            raise NoFigures(_missing(company, metric, request, observations))
+        return found
+
+    def claims(
+        self,
+        companies: Sequence[Company],
+        name: str,
+        periods: Sequence[PeriodRequest],
+        operation: str,
+    ) -> list[ClaimV3]:
+        """Claims for one figure question (R17, R18). Raises NoFigures with fixed text."""
+        periods = list(periods) or [PeriodRequest(latest=True)]
+        if len(companies) == 2:
+            return self._compare(companies, name, periods[0])
+        company = companies[0]
+        if operation == "change" and len(periods) >= 2:
+            return [self._change(company, name, periods[0], periods[1])]
+        return [self._value(company, name, p) for p in periods[:5]]
+
+    # one company, one period
+    def _value(self, company: Company, name: str, request: PeriodRequest) -> ClaimV3:
+        if name in RATIOS:
+            label, top, bottom = RATIOS[name]
+            a, b = self.observe(company, top, request), self.observe(company, bottom, request)
+            if a.end != b.end or a.start != b.start or b.value == 0:
+                raise NoFigures(
+                    f"SEC's data has no matching {label} figures for {company.name} for that period."
+                )
+            text = (
+                f"{company.name}'s {label} for {period_label(a)} was {_pct(a.value, b.value)}: "
+                f"{METRICS[top].label} of {amount(a.value, 'usd')} on {METRICS[bottom].label} of "
+                f"{amount(b.value, 'usd')}."
+            )
+            ratio = FigureV3(
+                value=_pct(a.value, b.value), unit=None, period=period_label(a), computed=f"{top} / {bottom}"
+            )
+            return ClaimV3(
+                text=text,
+                citations=[*_citations(company.cik, a), *_citations(company.cik, b)],
+                figures=[ratio, _figure(a.value, "usd", a), _figure(b.value, "usd", b)],
+            )
+        if name == FREE_CASH_FLOW:
+            ocf = self.observe(company, "operating_cash_flow", request)
+            capex = self.observe(company, "capital_expenditures", request)
+            if ocf.end != capex.end or ocf.start != capex.start:
+                raise NoFigures(
+                    f"SEC's data has no matching cash flow figures for {company.name} for that period."
+                )
+            fcf = ocf.value - capex.value
+            text = (
+                f"{company.name}'s free cash flow for {period_label(ocf)} was {amount(fcf, 'usd')}: "
+                f"operating cash flow of {amount(ocf.value, 'usd')} minus capital expenditures of "
+                f"{amount(capex.value, 'usd')}."
+            )
+            return ClaimV3(
+                text=text,
+                citations=[*_citations(company.cik, ocf), *_citations(company.cik, capex)],
+                figures=[
+                    FigureV3(
+                        value=amount(fcf, "usd"),
+                        unit="USD",
+                        period=period_label(ocf),
+                        computed="operating_cash_flow - capital_expenditures",
+                    ),
+                    _figure(ocf.value, "usd", ocf),
+                    _figure(capex.value, "usd", capex),
+                ],
+            )
+        metric = METRICS[name]
+        o = self.observe(company, name, request)
+        verb = "were" if metric.kind == "shares" else "was"
+        when = f"at {period_label(o)}" if o.type == "instant" else f"for {period_label(o)}"
+        text = f"{company.name}'s {metric.label} {when} {verb} {amount(o.value, metric.kind)}."
+        if o.computed:
+            text += f" Computed as {o.computed}."
+        return self._with_page(
+            ClaimV3(
+                text=text, citations=_citations(company.cik, o), figures=[_figure(o.value, metric.kind, o)]
+            ),
+            o,
+            metric.kind,
+        )
+
+    def _change(self, company: Company, name: str, p1: PeriodRequest, p2: PeriodRequest) -> ClaimV3:
+        if name not in METRICS:
+            return self._value(company, name, p2)
+        metric = METRICS[name]
+        a, b = self.observe(company, name, p1), self.observe(company, name, p2)
+        if a.end > b.end:
+            a, b = b, a
+        diff = b.value - a.value
+        pct = f" ({_pct(diff, abs(a.value))})" if a.value != 0 else ""
+        text = (
+            f"{company.name}'s {metric.label} was {amount(a.value, metric.kind)} for {period_label(a)} and "
+            f"{amount(b.value, metric.kind)} for {period_label(b)}, a change of "
+            f"{'+' if diff >= 0 else ''}{amount(diff, metric.kind)}{pct}."
+        )
+        figures = [_figure(a.value, metric.kind, a), _figure(b.value, metric.kind, b)]
+        figures.append(
+            FigureV3(value=amount(diff, metric.kind), unit=UNITS[metric.kind], computed="difference")
+        )
+        if pct:
+            figures.append(FigureV3(value=_pct(diff, abs(a.value)), unit=None, computed="percent_change"))
+        return ClaimV3(
+            text=text, citations=[*_citations(company.cik, a), *_citations(company.cik, b)], figures=figures
+        )
+
+    def _compare(self, companies: Sequence[Company], name: str, request: PeriodRequest) -> list[ClaimV3]:
+        first, second = (self._value(c, name, request) for c in companies)
+        if name in METRICS:
+            ends = [self.observe(c, name, request).end for c in companies]
+            if abs((ends[0] - ends[1]).days) > COMPARE_GAP_DAYS:
+                second = second.model_copy(
+                    update={
+                        "text": second.text
+                        + f" The two fiscal periods end on different dates ({ends[0]} and {ends[1]})."
+                    }
+                )
+        return [first, second]
+
+    def _with_page(self, claim: ClaimV3, o: Observation, kind: Kind) -> ClaimV3:
+        """Add a page citation when the fact's filing is stored and code finds the value printed (R20)."""
+        if o.computed or kind == "shares":
+            return claim
+        fact = o.sources[0]
+        pages = self.pages(fact.accn)
+        if not pages:
+            return claim
+        found = find_on_pages(o.value, kind, pages)
+        if found is None:
+            return claim
+        page, line = found
+        citation = PageCitation(
+            accession=fact.accn, page=page, excerpt=line, form=fact.form, filing_date=fact.filed
+        )
+        return claim.model_copy(update={"citations": [*claim.citations, citation]})
+
+
+def printed_forms(value: Decimal, kind: Kind) -> list[str]:
+    """How a filing may print the value: in millions or thousands (dollars), or as is (per share)."""
+    v = abs(value)
+    if kind == "per_share":
+        return [f"{v:,.2f}"]
+    forms = []
+    if v % 1_000_000 == 0:
+        forms.append(f"{v / 1_000_000:,.0f}")
+    if v % 1_000 == 0:
+        forms.append(f"{v / 1_000:,.0f}")
+    return forms
+
+
+def find_on_pages(value: Decimal, kind: Kind, pages: Sequence[tuple[int, str]]) -> tuple[int, str] | None:
+    """The first page and line printing the value (whole number match), or None (R20)."""
+    for form in printed_forms(value, kind):
+        for page, text in pages:
+            for line in text.splitlines():
+                line = line.strip()
+                if 15 <= len(line) <= 1000 and figure_in_text(form, line):
+                    return page, line
+    return None
+
+
+def _missing(
+    company: Company, metric: Metric, request: PeriodRequest, observations: Sequence[Observation]
+) -> str:
+    """Fixed text for a period SEC has no figure for (R19)."""
+    pool = [o for o in observations if o.type in (("instant",) if metric.instant else (request.type,))]
+    latest = max(pool, key=lambda o: o.end, default=None)
+    if latest is None:
+        return f"SEC's data has no {metric.label} figures for {company.name}."
+    asked = f"fiscal year {request.fiscal_year}" if request.fiscal_year else "that period"
+    if request.quarter:
+        asked = f"Q{request.quarter} of {asked}"
+    source = latest.sources[0]
+    return (
+        f"SEC's data has no {metric.label} for {company.name} for {asked} yet; the latest is "
+        f"{period_label(latest)}, {source.form} filed {source.filed}."
+    )

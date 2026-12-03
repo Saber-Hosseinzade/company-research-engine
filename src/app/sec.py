@@ -13,6 +13,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from decimal import Decimal
 from typing import Any
 
 import httpx
@@ -58,7 +59,7 @@ class Fact(BaseModel):
 
     start: str | None = None  # absent for a balance-sheet date (instant)
     end: str
-    val: float
+    val: Decimal
     accn: str
     fy: int | None = None
     fp: str | None = None
