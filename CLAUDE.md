@@ -12,7 +12,7 @@ company-research-engine: given a listed company and a question, returns a resear
 claim and figure cites a filing (a page for text, the XBRL fact for figures); citations and arithmetic are
 checked in code, never by the model.
 Analysis only: no buy/sell/hold, ratings, lending decisions or investment advice. Public filings only
-(SEC EDGAR first). Status: v2 on AgentCore Runtime: the filings agent over 10-Ks answers single questions
+(SEC EDGAR first). Status: release v2 (tag `v2`) on AgentCore Runtime: the filings agent over 10-Ks answers single questions
 (schema version 1) and chats with memory over server-sent events (schema version 2); schema version 3 adds figure
 questions for any SEC filer from SEC's XBRL data (see docs/invoke-contract.md).
 
