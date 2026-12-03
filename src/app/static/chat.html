@@ -180,7 +180,7 @@ function render(agent, status, event, raw) {
       const cost = typeof run.cost === "number" ? " · $" + run.cost.toFixed(4) : "";
       const secs = typeof run.seconds === "number" ? " · " + run.seconds + " s" : "";
       agent.append(el("div", "done", `${event.status} · ${who}${cost}${secs}`));
-      if (event.status === "answered" && event.disclaimer) agent.append(el("div", "done", event.disclaimer));
+      if (event.disclaimer) agent.append(el("div", "done", event.disclaimer));  // contract: show with every answer
       break;
     }
   }
@@ -221,7 +221,15 @@ async function send(message) {
         const chunk = buffer.slice(0, cut);
         buffer = buffer.slice(cut + 2);
         for (const line of chunk.split("\n")) {
-          if (line.startsWith("data:")) render(agent, status, JSON.parse(line.slice(5)), raw);
+          if (!line.startsWith("data:")) continue;
+          let event;
+          try {
+            event = JSON.parse(line.slice(5));
+          } catch {
+            raw.push({ unreadable: line.slice(0, 500) });  // keep going; the line is in the raw events
+            continue;
+          }
+          render(agent, status, event, raw);
         }
         turn.scrollIntoView({ block: "end" });
       }
