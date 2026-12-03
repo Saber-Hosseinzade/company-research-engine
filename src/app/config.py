@@ -13,7 +13,7 @@ from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Settings read from the app secret when APP_SECRET_ID is set.
-SECRET_KEYS = ("OPENROUTER_API_KEY", "SUPABASE_DATABASE_URL")
+SECRET_KEYS = ("OPENROUTER_API_KEY", "SUPABASE_DATABASE_URL", "SEC_USER_AGENT")  # SEC_USER_AGENT: XBRL R23
 REQUIRED_SECRET_KEY = "OPENROUTER_API_KEY"  # until it is present, the secret is read again on each call
 
 
@@ -38,6 +38,8 @@ class Settings(BaseSettings):
 
     # SEC EDGAR requires a User-Agent naming the client and a contact email.
     sec_user_agent: str | None = None
+    # How long one company's SEC XBRL figures are kept in the process (XBRL spec R13).
+    xbrl_cache_seconds: int = 3600
 
     # AgentCore deployment (infra/). Unset locally.
     app_secret_id: str | None = None  # Secrets Manager secret with SECRET_KEYS
