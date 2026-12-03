@@ -55,10 +55,14 @@ Intent (64f2898) and spec (4a6aa69) are committed. This plan becomes `plan.md` i
   process rule commit 3d8a075 (CLAUDE.md, `intent/README.md`, intent and spec skills).
 - **Verifier fixes:** the advice filter runs on figure claims (R18); page citations on figure claims carry the
   filing's index `url`; a test covers the R23 settings.
-- **Known limits, accepted for this phase (answer quality is not a gate):** a reported 3-month Q4 fact is not
-  used, Q4 is always computed from the year minus nine months (same value when both are reported); ratios and
-  free cash flow answer one period when asked for a change, and get no period-gap note in a comparison; when one
-  of two compared companies has no XBRL figures, the text names both; `SEC_USER_AGENT` is read once per process
+- **PR #31 review, round 1 (fixed test-first, 6e58cc3):** a reported 3-month Q4 is used, and Q4 is never
+  derived by subtraction for per-share figures (EPS); a page citation needs one of the metric's words on the
+  line (`WORDS`); malformed SEC facts (dates, accession) skip their concept; a two-company change answers a
+  change for each, a ratio's change gives both periods; a failed daily registry refresh keeps the registry held
+  (retry in 10 min); a requested metric SEC lacks is said in a summary next to the answered ones; the ingested
+  CIKs live in `app.edgar.CIKS` next to `TICKERS`.
+- **Known limits, accepted for this phase (answer quality is not a gate):** ratios and free cash flow get no
+  period-gap note in a comparison; when one of two compared companies has no XBRL figures, the text names both; `SEC_USER_AGENT` is read once per process
   (a secret change needs a redeploy, as for the OpenRouter key); a text question checks the stored companies in
   the database and can wait for a paused Aurora (one 503 after 63.5 s on the first deployed smoke).
 

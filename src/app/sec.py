@@ -13,11 +13,12 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
 import httpx
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 log = logging.getLogger(__name__)
 
@@ -53,19 +54,27 @@ class TickerRow(BaseModel):
 
 
 class Fact(BaseModel):
-    """One reported value in companyfacts (fields as SEC names them)."""
+    """One reported value in companyfacts (fields as SEC names them). Dates and the accession number are
+    checked here, so a malformed row skips its concept instead of failing later (S10)."""
 
     model_config = ConfigDict(extra="ignore")
 
     start: str | None = None  # absent for a balance-sheet date (instant)
     end: str
     val: Decimal
-    accn: str
+    accn: str = Field(pattern=r"^\d{10}-\d{2}-\d{6}$")  # goes into a sec.gov URL
     fy: int | None = None
     fp: str | None = None
     form: str
     filed: str
     frame: str | None = None
+
+    @field_validator("start", "end", "filed")
+    @classmethod
+    def _iso_date(cls, value: str | None) -> str | None:
+        if value is not None:
+            date.fromisoformat(value)  # ValueError: not a date
+        return value
 
 
 class Concept(BaseModel):

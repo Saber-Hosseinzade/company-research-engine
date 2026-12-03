@@ -501,9 +501,11 @@ class Agent:
                 yield {"type": "summary", "text": text}
                 yield from finish("not_found", tickers, question, text)
                 return
+            if missing:  # another requested figure is not in SEC's data: say so (R19)
+                yield {"type": "summary", "text": missing}
             for claim in claims:
                 yield {"type": "claim", "claim": claim.model_dump()}
-            said = "\n".join(c.text for c in claims)
+            said = "\n".join([missing, *(c.text for c in claims)] if missing else [c.text for c in claims])
             yield from finish("answered", tickers, question, said)
             return
 

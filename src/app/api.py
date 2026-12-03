@@ -30,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.agent import Agent, ScopeError, check_message, check_scope
 from app.companies import RegistryProvider
+from app.edgar import CIKS
 from app.llm import ModelNotConfigured, ModelOutputError
 from app.memory import ChatMemory, get_memory
 from app.note import Note
@@ -45,9 +46,9 @@ from app.store import (
 )
 from app.xbrl import FactsCache, Figures
 
-# CIKs of the companies `make ingest` loads (NVDA, AMD, META, GOOG, AMZN): only their filings can be stored
-# without the database having been read in this process (XBRL R20).
-INGESTED_CIKS = frozenset({1045810, 2488, 1326801, 1652044, 1018724})
+# CIKs of the companies `make ingest` loads: only their filings can be stored without the database having
+# been read in this process (XBRL R20).
+INGESTED_CIKS = frozenset(CIKS.values())
 
 
 log = logging.getLogger(__name__)

@@ -8,6 +8,7 @@ message or the earlier turns (S10), then resolves it: exact ticker written in up
 the normalised SEC title, or a title prefix that fits exactly one company.
 """
 
+import logging
 import re
 import threading
 import time
@@ -18,7 +19,10 @@ from dataclasses import dataclass
 from app.company import REPLY_FILLER, Clarify
 from app.sec import TICKERS_URL, SecClient, TickerRow
 
+log = logging.getLogger(__name__)
+
 REGISTRY_SECONDS = 24 * 3600
+RETRY_SECONDS = 600  # after a failed refresh, while the old registry is kept
 MAX_COMPANIES = 2  # per turn: one company, or a comparison of two (R7)
 MAX_CHOICES = 5  # companies listed in an ambiguity clarify (R6)
 MAX_SHOWN = 60  # characters of an SEC title shown in text
@@ -155,10 +159,17 @@ class RegistryProvider:
     def get(self) -> Registry:
         with self._lock:
             if self._registry is None or self._clock() - self._loaded > REGISTRY_SECONDS:
-                raw = self._client.get_json(TICKERS_URL, "tickers")
-                rows = raw.values() if isinstance(raw, dict) else []
-                self._registry = Registry(TickerRow.model_validate(r) for r in rows)
-                self._loaded = self._clock()
+                try:
+                    raw = self._client.get_json(TICKERS_URL, "tickers")
+                    rows = raw.values() if isinstance(raw, dict) else []
+                    self._registry = Registry(TickerRow.model_validate(r) for r in rows)
+                    self._loaded = self._clock()
+                except Exception as exc:
+                    if self._registry is None:
+                        raise  # nothing held: the turn ends with 503 (R5)
+                    # Keep the registry held and try again in RETRY_SECONDS.
+                    log.warning("registry refresh failed error=%s", type(exc).__name__)
+                    self._loaded = self._clock() - REGISTRY_SECONDS + RETRY_SECONDS
             return self._registry
 
 

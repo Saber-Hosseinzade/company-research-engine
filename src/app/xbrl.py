@@ -140,6 +140,26 @@ RATIOS: dict[str, tuple[str, str, str]] = {
     ),
 }
 FREE_CASH_FLOW = "free_cash_flow"
+
+# Words a filing prints on a metric's line, for page citations (R20): the value alone is not enough.
+WORDS: dict[str, tuple[str, ...]] = {
+    "revenue": ("revenue", "sales"),
+    "cost_of_revenue": ("cost of",),
+    "gross_profit": ("gross",),
+    "research_and_development": ("research",),
+    "sga": ("selling", "general and administrative"),
+    "operating_income": ("operating income", "income from operations", "operating loss", "operating (loss)"),
+    "net_income": ("net income", "net earnings", "net loss", "net (loss)"),
+    "eps_diluted": ("diluted",),
+    "eps_basic": ("basic",),
+    "operating_cash_flow": ("operating activities",),
+    "capital_expenditures": ("property", "equipment", "capital expenditure"),
+    "cash": ("cash",),
+    "total_assets": ("total assets",),
+    "total_liabilities": ("total liabilities",),
+    "stockholders_equity": ("equity",),
+    "long_term_debt": ("debt",),
+}
 FIGURES = (*METRICS, *RATIOS, FREE_CASH_FLOW)  # every metric name a TurnPlan may use
 
 _WANTED = {c for m in METRICS.values() for c in m.concepts}
@@ -368,8 +388,11 @@ def select(observations: Sequence[Observation], metric: Metric, request: PeriodR
         pool = [o for o in observations if o.type == "annual"]
     else:
         quarters = [o for o in observations if o.type == "quarter" and o.fp in ("Q1", "Q2", "Q3")]
-        derived = [q for a in observations if a.type == "annual" and (q := _q4(a, observations))]
-        quarters += [q for q in derived if q.end not in {o.end for o in quarters}]
+        # A 3-month period reported in a 10-K carries the filing's fp (FY): it is the reported Q4.
+        quarters += [replace(o, fp="Q4") for o in observations if o.type == "quarter" and o.fp == "FY"]
+        if metric.kind != "per_share":  # per-share values can't be subtracted: share counts differ by period
+            derived = [q for a in observations if a.type == "annual" and (q := _q4(a, observations))]
+            quarters += [q for q in derived if q.end not in {o.end for o in quarters}]
         pool = [o for o in quarters if request.quarter is None or o.fp == f"Q{request.quarter}"]
     if request.fiscal_year is not None and not request.latest:
         pool = [o for o in pool if o.fy == request.fiscal_year]
@@ -479,12 +502,14 @@ class Figures:
     ) -> list[ClaimV3]:
         """Claims for one figure question (R17, R18). Raises NoFigures with fixed text."""
         periods = list(periods) or [PeriodRequest(latest=True)]
+        if operation == "change" and len(periods) >= 2:
+            if name in METRICS:
+                return [self._change(c, name, periods[0], periods[1]) for c in companies]
+            # A ratio's change: both periods' values (code computes no change of a ratio).
+            return [self._value(c, name, p) for c in companies for p in periods[:2]]
         if len(companies) == 2:
             return self._compare(companies, name, periods[0])
-        company = companies[0]
-        if operation == "change" and len(periods) >= 2:
-            return [self._change(company, name, periods[0], periods[1])]
-        return [self._value(company, name, p) for p in periods[:5]]
+        return [self._value(companies[0], name, p) for p in periods[:5]]
 
     # one company, one period
     def _value(self, company: Company, name: str, request: PeriodRequest) -> ClaimV3:
@@ -550,6 +575,7 @@ class Figures:
             ),
             o,
             metric.kind,
+            WORDS.get(name, ()),
         )
 
     def _change(self, company: Company, name: str, p1: PeriodRequest, p2: PeriodRequest) -> ClaimV3:
@@ -588,7 +614,9 @@ class Figures:
                 )
         return [first, second]
 
-    def _with_page(self, cik: int, claim: ClaimV3, o: Observation, kind: Kind) -> ClaimV3:
+    def _with_page(
+        self, cik: int, claim: ClaimV3, o: Observation, kind: Kind, words: tuple[str, ...]
+    ) -> ClaimV3:
         """Add a page citation when the fact's filing is stored and code finds the value printed (R20)."""
         if o.computed or kind == "shares":
             return claim
@@ -596,7 +624,7 @@ class Figures:
         pages = self.pages(cik, fact.accn)
         if not pages:
             return claim
-        found = find_on_pages(o.value, kind, pages)
+        found = find_on_pages(o.value, kind, pages, words)
         if found is None:
             return claim
         page, line = found
@@ -624,13 +652,18 @@ def printed_forms(value: Decimal, kind: Kind) -> list[str]:
     return forms
 
 
-def find_on_pages(value: Decimal, kind: Kind, pages: Sequence[tuple[int, str]]) -> tuple[int, str] | None:
-    """The first page and line printing the value (whole number match), or None (R20)."""
+def find_on_pages(
+    value: Decimal, kind: Kind, pages: Sequence[tuple[int, str]], words: Sequence[str] | None = None
+) -> tuple[int, str] | None:
+    """The first page and line printing the value (whole number match) next to one of the metric's words, or
+    None (R20). The figures path always passes the words, so the same number on another line item's line does
+    not count (PR #31 review); without words the match is by value only."""
     for form in printed_forms(value, kind):
         for page, text in pages:
             for line in text.splitlines():
                 line = line.strip()
-                if 15 <= len(line) <= 1000 and figure_in_text(form, line):
+                labelled = words is None or any(w in line.casefold() for w in words)
+                if 15 <= len(line) <= 1000 and labelled and figure_in_text(form, line):
                     return page, line
     return None
 

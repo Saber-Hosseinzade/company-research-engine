@@ -20,6 +20,9 @@ from app.config import get_settings
 log = logging.getLogger(__name__)
 
 TICKERS = ("NVDA", "AMD", "META", "GOOG", "AMZN")
+# SEC CIKs of the tickers above: the API reads stored pages only for these companies (XBRL spec R20).
+CIKS = {"NVDA": 1045810, "AMD": 2488, "META": 1326801, "GOOG": 1652044, "AMZN": 1018724}
+assert set(CIKS) == set(TICKERS)
 ALIASES = {"GOOGL": "GOOG"}  # one filer, two share classes (portfolio caller spec R8)
 FORMS = frozenset({"10-K", "10-K/A"})
 FIRST_FILING_DATE = date(2024, 1, 1)
