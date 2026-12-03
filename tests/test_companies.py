@@ -43,6 +43,7 @@ def tickers(result: Any) -> tuple[str, ...]:
         ("AMAZON COM INC", "amazon com"),
         ("Johnson & Johnson", "johnson and johnson"),
         ("TESLA INC /DE/", "tesla"),
+        ("McDonald’s Corporation", "mcdonalds"),
         ("Group", "group"),
     ],
 )
@@ -51,7 +52,7 @@ def test_normalise_name(name: str, expected: str) -> None:
 
 
 def test_one_company_per_cik_with_all_tickers(registry: Registry) -> None:
-    assert len(registry) == 13  # 15 tickers, 13 companies
+    assert len(registry) == 17  # 19 tickers, 17 companies
     brk = registry.ticker("BRK.B")
     assert brk is not None and brk.tickers == ("BRK-B", "BRK-A") and brk.ticker == "BRK-B"
     assert registry.ticker("goog") == registry.ticker("GOOGL")
@@ -73,6 +74,11 @@ def test_one_company_per_cik_with_all_tickers(registry: Registry) -> None:
         ("ON", ["ON"]),
         ("Taiwan Semiconductor", ["TSM"]),
         ("Golden Arch", ["GLDA", "GLDB"]),
+        ("McDonald's", ["MCD"]),
+        ("Exxon Mobil", ["XOM"]),
+        ("Disney", ["DIS"]),
+        ("Arch", ["GLDA", "GLDB"]),
+        ("Hat", []),
         ("tsla", []),
         ("on", []),
         ("Rivian", []),

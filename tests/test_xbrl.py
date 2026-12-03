@@ -396,3 +396,50 @@ def test_find_on_pages_matches_whole_numbers_only() -> None:
         2,
         "Revenue was 3,000,000 thousand",
     )
+
+
+EURO = Company(5, "EURO", "Euro Holding NV", ("EURO",))
+K_EUR = "0000000005-26-000001"
+NOFY = Company(6, "NOFY", "No Labels Inc", ("NOFY",))
+FACTS[5] = {
+    "facts": {"us-gaap": {"NetIncomeLoss": {"units": {"EUR": [
+        fact("2025-01-01", "2025-12-31", 7_571_000_000, K_EUR, 2025, "FY", "20-F", "2026-02-10"),
+    ]}}}},
+}  # fmt: skip
+
+
+def _no_labels(start: str | None, end: str, val: float, accn: str, filed: str) -> dict[str, Any]:
+    return {"start": start, "end": end, "val": val, "accn": accn, "form": "10-K", "filed": filed}
+
+
+FACTS[6] = {
+    "facts": {"us-gaap": {"NetIncomeLoss": {"units": {"USD": [
+        _no_labels("2024-01-01", "2024-12-31", 100_000_000, "0000000006-25-000001", "2025-02-01"),
+        _no_labels("2025-01-01", "2025-12-31", 150_000_000, "0000000006-26-000001", "2026-02-01"),
+        _no_labels("2025-04-01", "2025-06-30", 40_000_000, "0000000006-25-000020", "2025-08-01"),
+    ]}}}},
+}  # fmt: skip
+
+
+def test_a_foreign_filer_in_euros_is_answered_in_euros() -> None:
+    (claim,) = figures().claims([EURO], "net_income", [annual(2025)], "value")
+    assert "EUR 7,571 million" in claim.text
+    citation = claim.citations[0]
+    assert isinstance(citation, XbrlCitation) and citation.unit == "EUR" and claim.figures[0].unit == "EUR"
+
+
+def test_labels_come_from_dates_when_sec_has_none() -> None:
+    f = figures()
+    (claim,) = f.claims([NOFY], "net_income", [annual(2025)], "value")
+    assert "fiscal year 2025" in claim.text and "$150.0 million" in claim.text
+    (q2,) = f.claims([NOFY], "net_income", [quarter(2, 2025)], "value")
+    assert "Q2 of fiscal year 2025" in q2.text
+
+
+@pytest.mark.parametrize("end, year", [("2026-01-25", 2026), ("2026-01-03", 2025), ("2025-09-27", 2025)])
+def test_fiscal_year_of(end: str, year: int) -> None:
+    from datetime import date
+
+    from app.xbrl import fiscal_year_of
+
+    assert fiscal_year_of(date.fromisoformat(end)) == year

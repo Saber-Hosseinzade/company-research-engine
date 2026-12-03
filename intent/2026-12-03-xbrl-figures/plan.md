@@ -39,6 +39,10 @@ Intent (64f2898) and spec (4a6aa69) are committed. This plan becomes `plan.md` i
   paused Aurora. The check uses the company's CIK, not the accession prefix (filing agents file some
   10-Ks, e.g. Meta's 2026 10-K is `0001628280-…`).
 - **Name prefixes need 3+ characters** ("on" is not ON Semiconductor).
+- **Local eval fixes (2026-12-03):** apostrophes and spacing in names ("McDonald's", "Exxon Mobil"),
+  whole-word matches inside a title ("Disney" → "Walt Disney Co"; several → clarify); any single reporting
+  currency when USD is absent (ASML reports in EUR: "EUR 7,571 million"); fiscal labels from the dates when
+  SEC's facts carry no `fy`/`fp` (Mastercard).
 - **`app.memory` is unchanged:** the `ticker` metadata already holds any string; a test covers
   "TSLA,AAPL".
 

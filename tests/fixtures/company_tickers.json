@@ -13,5 +13,9 @@
   "11": {"cik_str": 900001, "ticker": "GLDA", "title": "Golden Arch Holdings Inc."},
   "12": {"cik_str": 900002, "ticker": "GLDB", "title": "Golden Arch Group plc"},
   "13": {"cik_str": 900003, "ticker": "TSM", "title": "TAIWAN SEMICONDUCTOR MANUFACTURING CO LTD"},
-  "14": {"cik_str": 900004, "ticker": "SPY", "title": "SPDR S&P 500 ETF TRUST"}
+  "14": {"cik_str": 900004, "ticker": "SPY", "title": "SPDR S&P 500 ETF TRUST"},
+  "15": {"cik_str": 63908, "ticker": "MCD", "title": "MCDONALDS CORP"},
+  "16": {"cik_str": 34088, "ticker": "XOM", "title": "ExxonMobil Holdings Corp"},
+  "17": {"cik_str": 1744489, "ticker": "DIS", "title": "Walt Disney Co"},
+  "18": {"cik_str": 900005, "ticker": "HAT", "title": "Red Hat Brands Inc"}
 }

@@ -11,11 +11,12 @@
 """
 
 import logging
+import re
 import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from typing import Any, Literal
@@ -161,6 +162,7 @@ class CompanyFacts:
     has_us_gaap: bool
     has_ifrs: bool
     facts: dict[str, list[Fact]]  # concept -> facts in its metric's unit
+    units: dict[str, str] = field(default_factory=dict)  # concept -> unit used ("USD", "EUR", "EUR/shares")
 
 
 def reduce(raw: Any, cik: int) -> CompanyFacts:
@@ -168,8 +170,9 @@ def reduce(raw: Any, cik: int) -> CompanyFacts:
     if not isinstance(raw, dict) or not isinstance(raw.get("facts"), dict):
         raise SecUnavailable("companyfacts has an unexpected shape")
     taxonomies: dict[str, Any] = raw["facts"]
-    units = {c: UNITS[m.kind] for m in METRICS.values() for c in m.concepts}
+    kinds = {c: m.kind for m in METRICS.values() for c in m.concepts}
     facts: dict[str, list[Fact]] = {}
+    chosen_units: dict[str, str] = {}
     for taxonomy, concepts in taxonomies.items():
         if not isinstance(concepts, dict):
             continue
@@ -177,12 +180,32 @@ def reduce(raw: Any, cik: int) -> CompanyFacts:
             concept = f"{taxonomy}:{name}"
             if concept not in _WANTED or not isinstance(body, dict):
                 continue
-            rows = (body.get("units") or {}).get(units[concept]) or []
+            by_unit = body.get("units") or {}
+            unit = _unit_for(kinds[concept], by_unit)
+            if unit is None:
+                continue
             try:
-                facts[concept] = [Fact.model_validate(r) for r in rows]
+                facts[concept] = [Fact.model_validate(r) for r in by_unit[unit]]
+                chosen_units[concept] = unit
             except ValidationError:
                 log.warning("companyfacts concept skipped cik=%d concept=%s", cik, concept)
-    return CompanyFacts(cik, "us-gaap" in taxonomies, "ifrs-full" in taxonomies, facts)
+    return CompanyFacts(cik, "us-gaap" in taxonomies, "ifrs-full" in taxonomies, facts, chosen_units)
+
+
+_CURRENCY_RE = re.compile(r"[A-Z]{3}")
+_PER_SHARE_RE = re.compile(r"[A-Z]{3}/shares")
+
+
+def _unit_for(kind: Kind, by_unit: dict[str, Any]) -> str | None:
+    """USD (or USD/shares) when reported; otherwise the one currency the company reports in most, so a
+    foreign filer using US GAAP in euros is answered in euros (found in the build: ASML)."""
+    if UNITS[kind] in by_unit:
+        return UNITS[kind]
+    if kind == "shares":
+        return None
+    pattern = _CURRENCY_RE if kind == "usd" else _PER_SHARE_RE
+    options = [u for u, rows in by_unit.items() if pattern.fullmatch(u) and isinstance(rows, list)]
+    return max(options, key=lambda u: len(by_unit[u]), default=None)
 
 
 class FactsCache:
@@ -238,6 +261,7 @@ class Observation:
     first: Decimal | None = None  # an earlier, different value for the period (R16)
     first_fact: Fact | None = None
     computed: str | None = None
+    unit: str = "USD"
 
     @property
     def type(self) -> str:
@@ -278,8 +302,35 @@ def series(company: CompanyFacts, metric: Metric) -> list[Observation]:
                 (latest,),
                 earlier.val if earlier else None,
                 earlier,
+                unit=company.units.get(concept, UNITS[metric.kind]),
             )
-    return sorted(chosen.values(), key=lambda o: (o.end, o.start or o.end))
+    return _fill_labels(sorted(chosen.values(), key=lambda o: (o.end, o.start or o.end)))
+
+
+def fiscal_year_of(end: date) -> int:
+    """A year named for the calendar year it ends in; a 52/53-week year ending in the first days of January
+    belongs to the year before."""
+    return end.year - 1 if end.month == 1 and end.day <= 7 else end.year
+
+
+def _fill_labels(observations: list[Observation]) -> list[Observation]:
+    """Fiscal labels from the dates when SEC's data has no fy/fp (found in the build: Mastercard)."""
+    years = [o for o in observations if o.type == "annual" and o.start is not None]
+    out = []
+    for o in observations:
+        if o.fy is not None and o.fp is not None:
+            out.append(o)
+            continue
+        year = next((a for a in years if a.start is not None and a.start <= o.end <= a.end), None)
+        if o.type == "annual" or (year is not None and o.end == year.end):
+            fy, fp = (year.fy if year and year.fy else fiscal_year_of(o.end)), "FY"
+        elif year is not None and year.start is not None:
+            quarter = min(3, max(1, round((o.end - year.start).days / 91.3)))
+            fy, fp = year.fy or fiscal_year_of(year.end), f"Q{quarter}"
+        else:
+            fy, fp = fiscal_year_of(o.end), None
+        out.append(replace(o, fy=o.fy if o.fy is not None else fy, fp=o.fp or fp))
+    return out
 
 
 def _q4(annual: Observation, observations: Sequence[Observation]) -> Observation | None:
@@ -300,6 +351,7 @@ def _q4(annual: Observation, observations: Sequence[Observation]) -> Observation
         "Q4",
         (annual.sources[0], nine.sources[0]),
         computed="the fiscal year minus the first nine months",
+        unit=annual.unit,
     )
 
 
@@ -340,27 +392,31 @@ def _dates(o: Observation) -> str:
     return f"{o.start.isoformat() if o.start else '?'} to {o.end.isoformat()}"
 
 
-def amount(value: Decimal, kind: Kind) -> str:
-    """A value as written in claim text (R17): "$13,377 million", "$1.46", "1,636.0 million shares"."""
+def amount(value: Decimal, kind: Kind, unit: str = "USD") -> str:
+    """A value as written in claim text (R17): "$13,377 million", "$1.46", "1,636.0 million shares";
+    another currency by its code ("EUR 7,571 million")."""
     sign = "-" if value < 0 else ""
     v = abs(value)
+    currency = unit.split("/")[0]
+    money = "$" if currency == "USD" else f"{currency} "
     if kind == "per_share":
-        return f"{sign}${v:,.2f}"
+        return f"{sign}{money}{v:,.2f}"
     if kind == "shares":
         return f"{sign}{v / Decimal(1_000_000):,.1f} million shares"
     if v >= 1_000_000_000:
-        return f"{sign}${v / Decimal(1_000_000):,.0f} million"
+        return f"{sign}{money}{v / Decimal(1_000_000):,.0f} million"
     if v >= 1_000_000:
-        return f"{sign}${v / Decimal(1_000_000):,.1f} million"
-    return f"{sign}${v:,.0f}"
+        return f"{sign}{money}{v / Decimal(1_000_000):,.1f} million"
+    return f"{sign}{money}{v:,.0f}"
 
 
 def _figure(value: Decimal, kind: Kind, o: Observation) -> FigureV3:
     note = None
     if o.first is not None and o.first_fact is not None:
-        note = f"first reported {amount(o.first, kind)} in the {o.first_fact.form} filed {o.first_fact.filed}"
+        first = amount(o.first, kind, o.unit)
+        note = f"first reported {first} in the {o.first_fact.form} filed {o.first_fact.filed}"
     return FigureV3(
-        value=amount(value, kind), unit=UNITS[kind], period=period_label(o), computed=o.computed, note=note
+        value=amount(value, kind, o.unit), unit=o.unit, period=period_label(o), computed=o.computed, note=note
     )
 
 
@@ -379,14 +435,10 @@ def _citations(cik: int, o: Observation) -> list[XbrlCitation]:
             period_start=f.start,
             period_end=f.end,
             value=format(f.val, "f"),
-            unit=UNITS[_kind_of(o.concept)],
+            unit=o.unit,
         )
         for f in o.sources
     ]
-
-
-def _kind_of(concept: str) -> Kind:
-    return next(m.kind for m in METRICS.values() if concept in m.concepts)
 
 
 def _pct(a: Decimal, b: Decimal) -> str:
@@ -445,8 +497,8 @@ class Figures:
                 )
             text = (
                 f"{company.name}'s {label} for {period_label(a)} was {_pct(a.value, b.value)}: "
-                f"{METRICS[top].label} of {amount(a.value, 'usd')} on {METRICS[bottom].label} of "
-                f"{amount(b.value, 'usd')}."
+                f"{METRICS[top].label} of {amount(a.value, 'usd', a.unit)} on {METRICS[bottom].label} of "
+                f"{amount(b.value, 'usd', b.unit)}."
             )
             ratio = FigureV3(
                 value=_pct(a.value, b.value), unit=None, period=period_label(a), computed=f"{top} / {bottom}"
@@ -465,17 +517,18 @@ class Figures:
                 )
             fcf = ocf.value - capex.value
             text = (
-                f"{company.name}'s free cash flow for {period_label(ocf)} was {amount(fcf, 'usd')}: "
-                f"operating cash flow of {amount(ocf.value, 'usd')} minus capital expenditures of "
-                f"{amount(capex.value, 'usd')}."
+                f"{company.name}'s free cash flow for {period_label(ocf)} was "
+                f"{amount(fcf, 'usd', ocf.unit)}: "
+                f"operating cash flow of {amount(ocf.value, 'usd', ocf.unit)} minus capital expenditures of "
+                f"{amount(capex.value, 'usd', capex.unit)}."
             )
             return ClaimV3(
                 text=text,
                 citations=[*_citations(company.cik, ocf), *_citations(company.cik, capex)],
                 figures=[
                     FigureV3(
-                        value=amount(fcf, "usd"),
-                        unit="USD",
+                        value=amount(fcf, "usd", ocf.unit),
+                        unit=ocf.unit,
                         period=period_label(ocf),
                         computed="operating_cash_flow - capital_expenditures",
                     ),
@@ -487,7 +540,7 @@ class Figures:
         o = self.observe(company, name, request)
         verb = "were" if metric.kind == "shares" else "was"
         when = f"at {period_label(o)}" if o.type == "instant" else f"for {period_label(o)}"
-        text = f"{company.name}'s {metric.label} {when} {verb} {amount(o.value, metric.kind)}."
+        text = f"{company.name}'s {metric.label} {when} {verb} {amount(o.value, metric.kind, o.unit)}."
         if o.computed:
             text += f" Computed as {o.computed}."
         return self._with_page(
@@ -509,14 +562,13 @@ class Figures:
         diff = b.value - a.value
         pct = f" ({_pct(diff, abs(a.value))})" if a.value != 0 else ""
         text = (
-            f"{company.name}'s {metric.label} was {amount(a.value, metric.kind)} for {period_label(a)} and "
-            f"{amount(b.value, metric.kind)} for {period_label(b)}, a change of "
-            f"{'+' if diff >= 0 else ''}{amount(diff, metric.kind)}{pct}."
+            f"{company.name}'s {metric.label} was {amount(a.value, metric.kind, a.unit)} for "
+            f"{period_label(a)} and "
+            f"{amount(b.value, metric.kind, b.unit)} for {period_label(b)}, a change of "
+            f"{'+' if diff >= 0 else ''}{amount(diff, metric.kind, a.unit)}{pct}."
         )
         figures = [_figure(a.value, metric.kind, a), _figure(b.value, metric.kind, b)]
-        figures.append(
-            FigureV3(value=amount(diff, metric.kind), unit=UNITS[metric.kind], computed="difference")
-        )
+        figures.append(FigureV3(value=amount(diff, metric.kind, a.unit), unit=a.unit, computed="difference"))
         if pct:
             figures.append(FigureV3(value=_pct(diff, abs(a.value)), unit=None, computed="percent_change"))
         return ClaimV3(

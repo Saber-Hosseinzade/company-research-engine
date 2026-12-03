@@ -22,6 +22,7 @@ REGISTRY_SECONDS = 24 * 3600
 MAX_COMPANIES = 2  # per turn: one company, or a comparison of two (R7)
 MAX_CHOICES = 5  # companies listed in an ambiguity clarify (R6)
 MAX_SHOWN = 60  # characters of an SEC title shown in text
+MIN_WORDS_MATCH = 4  # a name found as whole words inside a title must be at least this long
 MIN_PREFIX = 3  # a shorter name only matches exactly ("on" is not ON Semiconductor)
 
 WHICH_COMPANY = "Which company? Give its name or ticker."
@@ -71,7 +72,7 @@ def normalise_name(name: str) -> str:
     """Case, punctuation, a leading "The" and company suffixes ignored ("Apple Inc." -> "apple")."""
     text = clean(name).casefold().replace("&", " and ")
     text = re.sub(r"/[a-z]{2}/", " ", text)  # SEC's state marks, e.g. "/DE/"
-    text = text.replace(".", "")  # "N.V." -> "nv"
+    text = re.sub(r"[.'’]", "", text)  # "N.V." -> "nv", "McDonald's" -> "mcdonalds"
     words = re.sub(r"[^\w]+", " ", text).split()
     if words and words[0] == "the":
         words = words[1:]
@@ -99,6 +100,9 @@ class Registry:
                 self._by_ticker[t] = company
             self._by_name.setdefault(normalise_name(company.title), []).append(company)
         self._names = sorted(self._by_name)
+        self._compact: dict[str, list[Company]] = {}
+        for name, found in self._by_name.items():
+            self._compact.setdefault(name.replace(" ", ""), []).extend(found)
 
     def __len__(self) -> int:
         return len({c.cik for c in self._by_ticker.values()})
@@ -107,7 +111,8 @@ class Registry:
         return self._by_ticker.get(_ticker_key(ticker))
 
     def lookup(self, mention: str) -> list[Company]:
-        """The companies a mention can mean (R6 steps 1-4); empty when none."""
+        """The companies a mention can mean (R6 steps 1-4, plus spacing and whole-word matches added in the
+        build); empty when none."""
         written = clean(mention).lstrip("$")
         if written and written.upper() == written and any(ch.isalpha() for ch in written):
             company = self.ticker(written)
@@ -120,10 +125,15 @@ class Registry:
             return [company]
         if key in self._by_name:
             return _unique(self._by_name[key])
+        if key.replace(" ", "") in self._compact:  # "Exxon Mobil" -> "ExxonMobil Holdings Corp"
+            return _unique(self._compact[key.replace(" ", "")])
         if len(key) < MIN_PREFIX:
             return []
         found = [c for name in self._names if name.startswith(key + " ") for c in self._by_name[name]]
-        return _unique(found)
+        if found or len(key) < MIN_WORDS_MATCH:
+            return _unique(found)
+        # Whole words inside a title ("Disney" -> "Walt Disney Co"); several matches become a clarify.
+        return _unique(c for name in self._names if f" {key} " in f" {name} " for c in self._by_name[name])
 
 
 def _unique(companies: Iterable[Company]) -> list[Company]:
