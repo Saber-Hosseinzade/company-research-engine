@@ -222,3 +222,15 @@ def test_advice_filter_runs_on_figure_claims() -> None:
     events = turn(a, "ACME revenue 2025?", InMemoryChatMemory())
     assert "claim" not in types(events)
     assert events[-1]["status"] == "not_found"
+
+
+def test_a_missing_metric_is_said_when_another_is_answered() -> None:
+    """R19: with several metrics, a figure SEC lacks is not dropped silently."""
+    a, _ = make(
+        [plan(companies=["Acme"], metrics=["revenue", "operating_income"], periods=[{"fiscal_year": 2025}])]
+    )
+    events = turn(a, "Acme revenue and operating income 2025?", InMemoryChatMemory())
+    assert types(events).count("claim") == 1
+    summary = next(e for e in events if e["type"] == "summary")
+    assert "no operating income figures" in summary["text"]
+    assert events[-1]["status"] == "answered"

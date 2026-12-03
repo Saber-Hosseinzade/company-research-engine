@@ -443,3 +443,69 @@ def test_fiscal_year_of(end: str, year: int) -> None:
     from app.xbrl import fiscal_year_of
 
     assert fiscal_year_of(date.fromisoformat(end)) == year
+
+
+# --- PR #31 review, round 1 ---
+
+K7A, K7Q = "0000000007-26-000001", "0000000007-25-000030"
+
+FACTS[7] = {
+    "facts": {"us-gaap": {
+        "EarningsPerShareDiluted": {"units": {"USD/shares": [
+            fact("2025-01-01", "2025-12-31", 4.00, K7A, 2025, "FY", "10-K", "2026-02-01"),
+            fact("2025-01-01", "2025-09-30", 2.90, K7Q, 2025, "Q3", "10-Q", "2025-11-01"),
+        ]}},
+        "RevenueFromContractWithCustomerExcludingAssessedTax": {"units": {"USD": [
+            fact("2025-01-01", "2025-12-31", 400_000_000, K7A, 2025, "FY", "10-K", "2026-02-01"),
+            fact("2025-01-01", "2025-09-30", 290_000_000, K7Q, 2025, "Q3", "10-Q", "2025-11-01"),
+            # A reported 3-month Q4 in the 10-K (its fp is the filing's: FY).
+            fact("2025-10-01", "2025-12-31", 111_000_000, K7A, 2025, "FY", "10-K", "2026-02-01"),
+        ]}},
+    }},
+}  # fmt: skip
+PERSHARE = Company(7, "PSHR", "Per Share Co", ("PSHR",))
+
+
+def test_q4_eps_is_never_derived_by_subtraction() -> None:
+    """Per-share values can't be subtracted (share counts differ per period)."""
+    with pytest.raises(NoFigures):
+        figures().claims([PERSHARE], "eps_diluted", [quarter(4, 2025)], "value")
+
+
+def test_a_reported_q4_is_used_instead_of_the_derived_one() -> None:
+    (claim,) = figures().claims([PERSHARE], "revenue", [quarter(4, 2025)], "value")
+    assert "$111.0 million" in claim.text and "Computed" not in claim.text
+
+
+def test_page_match_needs_the_metric_label_on_the_line() -> None:
+    lines = [(7, "Total liabilities 13,000 9,000"), (9, "Net revenue 13,000 10,000")]
+    assert find_on_pages(Decimal(13_000_000_000), "usd", lines, ("revenue", "sales")) == (9, lines[1][1])
+    assert find_on_pages(Decimal(13_000_000_000), "usd", lines[:1], ("revenue", "sales")) is None
+
+
+def test_malformed_facts_skip_the_concept() -> None:
+    bad = {"facts": {"us-gaap": {"Assets": {"units": {"USD": [
+        {"end": "2025-13-45", "val": 1, "accn": "x", "form": "10-K", "filed": "2026-02-01"},
+    ]}}}}}  # fmt: skip
+    assert "us-gaap:Assets" not in reduce(bad, 9).facts
+    bad_accn = {"facts": {"us-gaap": {"Assets": {"units": {"USD": [
+        {"end": "2025-12-31", "val": 1, "accn": "../../x", "form": "10-K", "filed": "2026-02-01"},
+    ]}}}}}  # fmt: skip
+    assert "us-gaap:Assets" not in reduce(bad_accn, 9).facts
+
+
+TWIN = Company(8, "TWIN", "Twin Co", ("TWIN",))
+FACTS[8] = ACME_FACTS
+
+
+def test_two_company_change_answers_a_change_for_each() -> None:
+    claims = figures().claims([ACME, TWIN], "revenue", [annual(2024), annual(2025)], "change")
+    assert [c.text.startswith(name) for c, name in zip(claims, ["Acme Corp", "Twin Co"], strict=True)] == [
+        True
+    ] * 2
+    assert all("a change of +$3,000 million (30.0%)" in c.text for c in claims)
+
+
+def test_ratio_change_answers_both_periods() -> None:
+    claims = figures().claims([ACME], "gross_margin", [annual(2025), annual(2025)], "change")
+    assert len(claims) == 2

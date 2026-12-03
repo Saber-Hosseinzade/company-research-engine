@@ -426,3 +426,11 @@ def test_page_lookup_never_reads_the_database_for_other_companies(monkeypatch: p
 
     monkeypatch.setattr(api, "stored_if_loaded", lambda: None)
     assert api._pages(cast(Any, NoConn()), 1318605, "0001628280-26-000001") is None  # Tesla
+
+
+def test_ingested_ciks_match_the_ingested_tickers() -> None:
+    """R20 page citations: the CIK list the API uses comes from the same place as `make fetch`'s tickers."""
+    from app.edgar import CIKS, TICKERS
+
+    assert set(CIKS) == set(TICKERS)
+    assert api.INGESTED_CIKS == frozenset(CIKS.values())

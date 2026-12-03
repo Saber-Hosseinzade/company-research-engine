@@ -178,3 +178,20 @@ def test_provider_caches_for_a_day() -> None:
     now[0] = 24 * 3600 + 1.0
     provider.get()
     assert fake.calls == 2
+
+
+def test_provider_keeps_the_registry_when_a_refresh_fails() -> None:
+    """R5: 503 only when no registry is held; a failed daily refresh keeps the one in memory."""
+    from app.sec import SecUnavailable
+
+    now = [0.0]
+    fake = FakeSec()
+    provider = RegistryProvider(fake, clock=lambda: now[0])  # type: ignore[arg-type]
+    held = provider.get()
+
+    def down(url: str, kind: str) -> Any:
+        raise SecUnavailable("down")
+
+    fake.get_json = down  # type: ignore[method-assign]
+    now[0] = 24 * 3600 + 1.0
+    assert provider.get() is held
