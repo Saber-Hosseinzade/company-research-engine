@@ -224,6 +224,90 @@ resume. Allow `maxDuration` of at least 120 s and show a waiting state until the
 Cost per answered turn is about $0.0013–0.0020; a clarify makes no model call. Locally (warm): first
 event 0.2 s, `done` after 5–6 s.
 
+## Schema version 3: chat with figures for any SEC filer
+
+The schema version 2 chat, extended: figure questions are answered for any company in SEC's ticker list from
+SEC's XBRL data, and up to two companies can be compared. Requirement IDs refer to
+`intent/2026-12-03-xbrl-figures/spec.md`. Schema versions 1 and 2 are unchanged.
+
+### Request
+
+As schema version 2, with `"schema_version": 3` (the integer). Same `conversation_id` and `message` rules,
+same 422s. Don't mix versions 2 and 3 in one conversation.
+
+### What gets answered
+
+| Question | Answer |
+| --- | --- |
+| A figure (revenue, cost of revenue, gross profit, R&D, SG&A, operating income, net income, basic or diluted EPS, operating cash flow, capital expenditures, cash, total assets, total liabilities, stockholders' equity, long-term debt, shares outstanding, gross/operating/net margin, R&D to revenue, free cash flow) for any SEC filer | `answered` with claims citing XBRL facts; a value, a change between two periods, or two companies compared |
+| A figure for a period SEC has no data for yet | `not_found`; the summary names the latest period held ("SEC's data has no revenue for … for fiscal year 2026 yet; the latest is …") |
+| A company with no XBRL figures (ETFs, funds) or reporting under IFRS | `not_found` with a fixed summary |
+| A text question (risks, strategy, segments, guidance) about a company whose 10-K pages are loaded (today NVDA, AMD, META, GOOG, AMZN) | as schema version 2, with `kind: "page"` citations |
+| A text question about any other company | `not_covered`: "I can answer figure questions about {name} …, but its filing text isn't loaded yet." |
+| A name no SEC filer matches | `not_covered`: "No SEC filer matches that name." |
+| A name several filers match, no company, or more than two | `clarify` (fixed text; an ambiguity lists up to 5 "Title (TICKER)") |
+| Buy, sell, hold, price targets, ratings | `not_found` with a fixed summary |
+
+### Events
+
+The same event types and order as schema version 2. Differences:
+
+- `status` stages: `resolving`, `planning` ("Understanding the question"), then `retrieving` ("Reading SEC's
+  XBRL figures for …" or "Finding …'s 10-K pages"), and on the text path `drafting` and `checking`.
+- A figure answer has no `summary`; its claims arrive together after the figures are read.
+- `done` adds `tickers` (0–2 tickers, the first also in `ticker`). Its `disclaimer` is always set.
+- Company names in text are SEC's titles ("Tesla, Inc.", "MICROSOFT CORP"), shown as text.
+
+### Citations
+
+Every citation has `kind`:
+
+- `"page"`: as in schema version 2 (`accession`, `page`, `excerpt`, `form`, `filing_date`, `url`).
+- `"xbrl"`: a fact from SEC's XBRL data:
+
+```json
+{
+  "kind": "xbrl",
+  "accession": "0000002488-26-000191",
+  "form": "10-Q",
+  "filing_date": "2026-11-04",
+  "url": "https://www.sec.gov/Archives/edgar/data/2488/000000248826000191/0000002488-26-000191-index.htm",
+  "concept": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax",
+  "period_start": "2026-06-28",
+  "period_end": "2026-09-26",
+  "value": "13377000000",
+  "unit": "USD",
+  "page": null,
+  "excerpt": null
+}
+```
+
+  `url` is the filing's index page on EDGAR (the figure has no page). `value` is the number SEC holds,
+  unscaled; `period_start` is null for a balance-sheet date. Show it as "10-Q filed 2026-11-04, XBRL
+  `RevenueFromContractWithCustomerExcludingAssessedTax`, 2026-06-28 to 2026-09-26".
+- A figure claim for a company whose filing pages are loaded may also carry a `"page"` citation where code
+  found the value printed.
+
+### Figures
+
+`figures` entries have `value` as written in the claim ("$13,377 million", "$1.46", "44.7%"), `unit`
+(`USD`, `USD/shares`, `shares`, or null for a percentage), `period` ("Q3 of fiscal year 2026 (2026-06-28 to
+2026-09-26)"), `computed` (how code computed it, e.g. `difference`, `percent_change`,
+`gross_profit / revenue`, or "the fiscal year minus the first nine months" for a Q4), and `note`, set when
+SEC also holds an earlier, different value for that period ("first reported $528.0 million in the 10-K filed
+2019-02-08"). The value shown is the latest filed.
+
+### Freshness
+
+SEC's data is read at question time and kept up to 1 hour per company in each runtime session, so a filing
+published in the last hour may not show yet. An earnings press release (8-K) carries no XBRL figures; the
+figures arrive with the 10-Q or 10-K, often days later.
+
+### Errors
+
+As schema version 2. An `error` event with code 503 also means SEC's data could not be reached after retries,
+or the server has no SEC contact configured.
+
 ## Versioning
 
 `schema_version` changes only for a breaking change: a field removed or renamed, or its meaning changed.

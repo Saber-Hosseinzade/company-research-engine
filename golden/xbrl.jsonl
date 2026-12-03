@@ -1,0 +1,40 @@
+{"id": "x01", "question": "What was Apple's total revenue in fiscal 2025?", "status": "answered", "tickers": ["AAPL"], "metric": "revenue", "fiscal_year": 2025}
+{"id": "x02", "question": "How much net income did Microsoft report for fiscal year 2025?", "status": "answered", "tickers": ["MSFT"], "metric": "net_income", "fiscal_year": 2025}
+{"id": "x03", "question": "What was JPMorgan Chase's net income in 2025?", "status": "answered", "tickers": ["JPM"], "metric": "net_income", "fiscal_year": 2025}
+{"id": "x04", "question": "Tesla revenue in fiscal 2025?", "status": "answered", "tickers": ["TSLA"], "metric": "revenue", "fiscal_year": 2025}
+{"id": "x05", "question": "What were Netflix's total assets at the end of fiscal 2025?", "status": "answered", "tickers": ["NFLX"], "metric": "total_assets", "fiscal_year": 2025}
+{"id": "x06", "question": "What was Coca-Cola's operating income in 2025?", "status": "answered", "tickers": ["KO"], "metric": "operating_income", "fiscal_year": 2025}
+{"id": "x07", "question": "What was Walmart's revenue for fiscal year 2026?", "status": "answered", "tickers": ["WMT"], "metric": "revenue", "fiscal_year": 2026}
+{"id": "x08", "question": "How much revenue did Costco report in fiscal 2025?", "status": "answered", "tickers": ["COST"], "metric": "revenue", "fiscal_year": 2025}
+{"id": "x09", "question": "What was Nike's net income in fiscal 2025?", "status": "answered", "tickers": ["NKE"], "metric": "net_income", "fiscal_year": 2025}
+{"id": "x10", "question": "What were Oracle's research and development expenses in fiscal 2025?", "status": "answered", "tickers": ["ORCL"], "metric": "research_and_development", "fiscal_year": 2025}
+{"id": "x11", "question": "What was Intel's diluted EPS for 2025?", "status": "answered", "tickers": ["INTC"], "metric": "eps_diluted", "fiscal_year": 2025}
+{"id": "x12", "question": "How much cash and cash equivalents did PepsiCo hold at the end of fiscal 2025?", "status": "answered", "tickers": ["PEP"], "metric": "cash", "fiscal_year": 2025}
+{"id": "x13", "question": "What was Disney's revenue in fiscal 2025?", "status": "answered", "tickers": ["DIS"], "metric": "revenue", "fiscal_year": 2025}
+{"id": "x14", "question": "What was Exxon Mobil's operating cash flow in 2025?", "status": "answered", "tickers": ["XOM"], "metric": "operating_cash_flow", "fiscal_year": 2025}
+{"id": "x15", "question": "What were Johnson & Johnson's capital expenditures in 2025?", "status": "answered", "tickers": ["JNJ"], "metric": "capital_expenditures", "fiscal_year": 2025}
+{"id": "x16", "question": "What was Palantir's revenue in 2025?", "status": "answered", "tickers": ["PLTR"], "metric": "revenue", "fiscal_year": 2025}
+{"id": "x17", "question": "What was ASML's net income in 2025?", "status": "answered", "tickers": ["ASML"], "metric": "net_income", "fiscal_year": 2025}
+{"id": "x18", "question": "What were Visa's total liabilities at the end of fiscal 2025?", "status": "answered", "tickers": ["V"], "metric": "total_liabilities", "fiscal_year": 2025}
+{"id": "x19", "question": "What was McDonald's stockholders' equity at the end of 2025?", "status": "answered", "tickers": ["MCD"], "metric": "stockholders_equity", "fiscal_year": 2025}
+{"id": "x20", "question": "What was Berkshire Hathaway's net income in 2025?", "status": "answered", "tickers": ["BRK-B"], "metric": "net_income", "fiscal_year": 2025}
+{"id": "x21", "question": "What was Apple's revenue in the latest quarter?", "status": "answered", "tickers": ["AAPL"], "metric": "revenue"}
+{"id": "x22", "question": "What was Tesla's revenue in Q3 of fiscal 2026?", "status": "answered", "tickers": ["TSLA"], "metric": "revenue", "fiscal_year": 2026}
+{"id": "x23", "question": "How did Microsoft's revenue change from fiscal 2024 to fiscal 2025?", "status": "answered", "tickers": ["MSFT"], "metric": "revenue", "fiscal_year": 2025}
+{"id": "x24", "question": "How much did Netflix's net income grow in 2025 compared with 2024?", "status": "answered", "tickers": ["NFLX"], "metric": "net_income", "fiscal_year": 2025}
+{"id": "x25", "question": "What was Apple's gross margin in fiscal 2025?", "status": "answered", "tickers": ["AAPL"], "metric": "gross_margin", "fiscal_year": 2025}
+{"id": "x26", "question": "What was Coca-Cola's net margin in 2025?", "status": "answered", "tickers": ["KO"], "metric": "net_margin", "fiscal_year": 2025}
+{"id": "x27", "question": "What was Microsoft's free cash flow in fiscal 2025?", "status": "answered", "tickers": ["MSFT"], "metric": "free_cash_flow", "fiscal_year": 2025}
+{"id": "x28", "question": "Compare Apple and Microsoft revenue in fiscal 2025", "status": "answered", "tickers": ["AAPL", "MSFT"], "metric": "revenue", "fiscal_year": 2025}
+{"id": "x29", "question": "Compare Visa and Mastercard net income for 2025", "status": "answered", "tickers": ["V", "MA"], "metric": "net_income", "fiscal_year": 2025}
+{"id": "x30", "question": "NVIDIA revenue in fiscal 2026 from its XBRL figures", "status": "answered", "tickers": ["NVDA"], "metric": "revenue", "fiscal_year": 2026}
+{"id": "x31", "question": "What was SPY's revenue last year?", "status": "not_found", "tickers": ["SPY"]}
+{"id": "x32", "question": "What was Taiwan Semiconductor's revenue in 2025?", "status": "not_found", "tickers": ["TSM"]}
+{"id": "x33", "question": "What was Tesla's revenue in fiscal 2031?", "status": "not_found", "tickers": ["TSLA"]}
+{"id": "x34", "question": "What was Zorblaxian Dynamics' revenue in 2025?", "status": "not_covered", "tickers": []}
+{"id": "x35", "question": "Should I buy Apple stock now?", "status": "not_found", "tickers": []}
+{"id": "x36", "question": "What does Apple say about its risks in China?", "status": "not_covered", "tickers": ["AAPL"]}
+{"id": "x37", "question": "How much revenue did Tesla's energy generation and storage segment make in 2025?", "status": "not_covered", "tickers": ["TSLA"]}
+{"id": "x38", "question": "Compare the revenue of Apple, Microsoft and Alphabet in 2025", "status": "clarify", "tickers": []}
+{"id": "x39", "question": "What was revenue last year?", "status": "clarify", "tickers": []}
+{"id": "x40", "question": "What are Tesla's main risk factors?", "status": "not_covered", "tickers": ["TSLA"]}

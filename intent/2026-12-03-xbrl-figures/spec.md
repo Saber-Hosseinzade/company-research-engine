@@ -122,7 +122,8 @@ Memory and text path:
   Single-ticker turns from version 2 read back as before.
 - R22. The text path is today's graph (retrieve → draft → validate), started from R9's standalone
   question and queries (no separate plan call). The stored companies are the tickers in the filings
-  table, read once per process; schema version 1's ticker check uses the same set (today the five).
+  table, read once per process. Amended in the build (plan.md): schema version 1 keeps its fixed ticker
+  check, because reading the database first would wake Aurora before rejecting an invalid ticker.
 
 Deploy, logs, docs:
 

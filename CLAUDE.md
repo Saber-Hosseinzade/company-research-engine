@@ -9,7 +9,8 @@ Context for AI coding assistants.
 ## What this is
 
 company-research-engine: given a listed company and a question, returns a research note where every
-claim and figure cites a filing page; citations and arithmetic are checked in code, never by the model.
+claim and figure cites a filing (a page for text, the XBRL fact for figures); citations and arithmetic are
+checked in code, never by the model.
 Analysis only: no buy/sell/hold, ratings, lending decisions or investment advice. Public filings only
 (SEC EDGAR first). Status: v1 on AgentCore Runtime: the filings agent over 10-Ks answers single questions
 (schema version 1) and chats with memory over server-sent events (schema version 2; see docs/invoke-contract.md).

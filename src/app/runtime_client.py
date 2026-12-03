@@ -64,12 +64,15 @@ class ChatResult:
     done_seconds: float
 
 
-def chat_stream(client: Any, runtime_arn: str, conversation_id: str, message: str) -> ChatResult:
-    """One schema version 2 turn (V1 chat spec R1-R3); the runtime session is the conversation."""
+def chat_stream(
+    client: Any, runtime_arn: str, conversation_id: str, message: str, schema_version: int = 2
+) -> ChatResult:
+    """One chat turn, schema version 2 or 3 (V1 chat spec R1-R3, XBRL spec R1); the runtime session is the
+    conversation."""
     from botocore.exceptions import ClientError
 
     began = time.monotonic()
-    payload = {"schema_version": 2, "conversation_id": conversation_id, "message": message}
+    payload = {"schema_version": schema_version, "conversation_id": conversation_id, "message": message}
     try:
         response = client.invoke_agent_runtime(
             agentRuntimeArn=runtime_arn,
@@ -149,6 +152,56 @@ def chat_smoke(client: Any, runtime_arn: str) -> int:
     return 1 if failures else 0
 
 
+# XBRL spec, Evaluation: a figure question outside the five, a follow-up from memory, a comparison, a text
+# question about a company whose filings are not loaded, and an ETF without XBRL figures.
+# (message, expected status, expected tickers); "answered" also accepts not_found (wiring, not quality).
+SMOKE_TURNS_V3: list[tuple[str, str, str]] = [
+    ("What was Tesla's revenue in fiscal 2025?", "answered", "TSLA"),
+    ("And the year before?", "answered", "TSLA"),
+    ("Compare Apple and Microsoft net income in their latest fiscal year", "answered", "AAPL,MSFT"),
+    ("What are Tesla's main risk factors?", "not_covered", "TSLA"),
+    ("What was SPY's revenue last year?", "not_found", "SPY"),
+]
+
+
+def check_turn_v3(events: list[dict[str, Any]], status: str, tickers: str) -> str | None:
+    errors = [e for e in events if e.get("type") == "error"]
+    if errors:
+        return f"error event {errors[0].get('code')}"
+    done = next((e for e in events if e.get("type") == "done"), None)
+    if done is None:
+        return "no done event"
+    allowed = {"answered", "not_found"} if status == "answered" else {status}
+    if done.get("status") not in allowed:
+        return f"status {done.get('status')}, expected {status}"
+    got = ",".join(done.get("tickers") or [])
+    return None if got == tickers else f"tickers {got or '-'}, expected {tickers}"
+
+
+def chat_smoke_v3(client: Any, runtime_arn: str) -> int:
+    conversation = session_id("smoke3")
+    failures, total_cost = 0, 0.0
+    for i, (message, status, tickers) in enumerate(SMOKE_TURNS_V3, 1):
+        result = chat_stream(client, runtime_arn, conversation, message, schema_version=3)
+        done = next((e for e in result.events if e.get("type") == "done"), {})
+        cost = float((done.get("run") or {}).get("cost") or 0.0)
+        total_cost += cost
+        problem = check_turn_v3(result.events, status, tickers)
+        failures += problem is not None
+        claims = sum(e.get("type") == "claim" for e in result.events)
+        print(
+            f"turn={i} expected={status} {tickers} status={done.get('status')} "
+            f"tickers={','.join(done.get('tickers') or []) or '-'} claims={claims} "
+            f"first_event={result.first_event_seconds:.1f}s done={result.done_seconds:.1f}s cost=${cost:.4f} "
+            f"{'OK' if problem is None else 'FAIL: ' + problem}"
+        )
+    print(
+        f"conversation={conversation[:15]} turns={len(SMOKE_TURNS_V3)} failures={failures} "
+        f"cost=${total_cost:.4f}"
+    )
+    return 1 if failures else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
 
@@ -157,11 +210,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Ask the deployed agent one question.")
     parser.add_argument("--runtime-arn", required=True)
     parser.add_argument("--chat-smoke", action="store_true", help="run the V1 chat smoke conversation")
+    parser.add_argument(
+        "--chat-smoke-v3", action="store_true", help="run the schema version 3 smoke conversation"
+    )
     parser.add_argument("ticker", nargs="?")
     parser.add_argument("question", nargs="?")
     args = parser.parse_args(argv)
     if args.chat_smoke:
         return chat_smoke(runtime_client(get_settings().aws_region), args.runtime_arn)
+    if args.chat_smoke_v3:
+        return chat_smoke_v3(runtime_client(get_settings().aws_region), args.runtime_arn)
     if not (args.ticker and args.question):
         parser.error("ticker and question are required without --chat-smoke")
     answerer = RuntimeAnswerer(
