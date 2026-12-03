@@ -1,13 +1,14 @@
 """Chat memory (V1 chat spec R10): AgentCore Memory through a fake boto3 client, and the in-memory fake."""
 
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 from botocore.exceptions import ClientError
 
-from app.memory import ACTOR, AgentCoreMemory, ChatHistory, ChatMemory, InMemoryChatMemory
+from app.memory import ACTOR, AgentCoreMemory, ChatHistory, ChatMemory, InMemoryChatMemory, agentcore_client
 
 CID = "conv-" + "a" * 32
 T0 = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
@@ -204,3 +205,46 @@ def test_two_tickers_round_trip_as_the_focus() -> None:
         pending=None,
     )
     assert memory.history("c" * 40).focus == "TSLA,AAPL"
+
+
+# --- Bugs found on the deployed agent, 2026-12-03 (XBRL feature) ---
+
+METADATA_RE = re.compile(r"[a-zA-Z0-9\s._:/=+@-]*")  # botocore model: CreateEvent metadata stringValue
+
+
+class StrictAgentCore(FakeAgentCore):
+    """Rejects metadata as AgentCore Memory does: the value pattern above, at most 256 characters."""
+
+    def create_event(self, **kwargs: Any) -> dict[str, Any]:
+        for value in (kwargs.get("metadata") or {}).values():
+            text = value["stringValue"]
+            if len(text) > 256 or not METADATA_RE.fullmatch(text):
+                raise ClientError({"Error": {"Code": "ValidationException", "Message": "x"}}, "CreateEvent")
+        return super().create_event(**kwargs)
+
+
+def test_two_tickers_and_a_punctuated_pending_question_are_remembered() -> None:
+    """Bug A: "AAPL,MSFT" and "What was Apple's revenue, in 2025?" broke CreateEvent (ValidationException)."""
+    memory = AgentCoreMemory(StrictAgentCore(), "mem-1234567890")
+    memory.record(
+        CID, "Compare Apple and Microsoft", "a", ticker="AAPL,MSFT", status="answered", pending=None
+    )
+    assert memory.history(CID).focus == "AAPL,MSFT"
+    pending = 'What was Apple\'s revenue, in 2025? (the "latest" one)'
+    memory.record(CID, "revenue?", "Which company?", ticker=None, status="clarify", pending=pending)
+    assert memory.history(CID).pending == pending
+
+
+def test_a_very_long_pending_question_is_kept_cut_not_lost() -> None:
+    memory = AgentCoreMemory(StrictAgentCore(), "mem-1234567890")
+    pending = "Ünïcode question? " * 40
+    memory.record(CID, "q", "Which company?", ticker=None, status="clarify", pending=pending)
+    kept = memory.history(CID).pending
+    assert kept and pending.startswith(kept) and len(kept) >= 150
+
+
+def test_agentcore_client_fails_fast() -> None:
+    """Bug B: one deployed memory read hung 300 s on botocore's default timeouts and retries."""
+    config = agentcore_client("eu-central-1").meta.config
+    assert config.connect_timeout <= 5 and config.read_timeout <= 15
+    assert config.retries["max_attempts"] <= 3
