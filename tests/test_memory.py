@@ -247,4 +247,4 @@ def test_agentcore_client_fails_fast() -> None:
     """Bug B: one deployed memory read hung 300 s on botocore's default timeouts and retries."""
     config = agentcore_client("eu-central-1").meta.config
     assert config.connect_timeout <= 5 and config.read_timeout <= 15
-    assert config.retries["max_attempts"] <= 3
+    assert config.retries["total_max_attempts"] <= 3  # botocore keeps the total (calls, not retries)

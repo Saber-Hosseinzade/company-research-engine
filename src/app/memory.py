@@ -6,7 +6,9 @@ assistant event carries metadata: the turn's ticker, its status and, after a cla
 Events expire after 30 days (set on the memory resource in infra/). Logs carry IDs, counts and timings only.
 """
 
+import base64
 import logging
+import re
 import sys
 import time
 import uuid
@@ -86,7 +88,32 @@ class _Clock:
 
 def _metadata(ticker: str | None, status: str, pending: str | None) -> dict[str, str]:
     values = {"ticker": ticker, "status": status, "pending": pending}
-    return {k: v[:MAX_TEXT] for k, v in values.items() if v}
+    return {k: _encode(v) for k, v in values.items() if v}
+
+
+# AgentCore Memory metadata values: this pattern, at most 256 characters (botocore model for CreateEvent). A
+# comparison's "AAPL,MSFT" and a pending question with ? ' , failed with ValidationException (2026-12-03).
+_METADATA_RE = re.compile(r"[a-zA-Z0-9\s._:/=+@-]*")
+METADATA_MAX = 256
+_B64 = "b64:"  # prefix of a value stored base64-encoded (its alphabet fits the pattern)
+
+
+def _encode(value: str) -> str:
+    """The value as is when AgentCore accepts it; otherwise base64, cut on a character to fit."""
+    if len(value) <= METADATA_MAX and _METADATA_RE.fullmatch(value) and not value.startswith(_B64):
+        return value
+    room = (METADATA_MAX - len(_B64)) // 4 * 3  # bytes that encode to the space left
+    data = value.encode()[:room].decode(errors="ignore").encode()  # no half character at the cut
+    return _B64 + base64.b64encode(data).decode()
+
+
+def _decode(value: str) -> str:
+    if not value.startswith(_B64):
+        return value
+    try:
+        return base64.b64decode(value[len(_B64) :], validate=True).decode()
+    except ValueError:
+        return ""
 
 
 class InMemoryChatMemory:
@@ -117,7 +144,7 @@ class InMemoryChatMemory:
                     answered,
                     "ASSISTANT",
                     assistant[:MAX_TEXT],
-                    _metadata(ticker, status, pending),
+                    {k: _decode(v) for k, v in _metadata(ticker, status, pending).items()},  # as read back
                 ),
             ]
         )
@@ -207,15 +234,20 @@ def _parse(event: Mapping[str, Any]) -> _Event | None:
     for item in event.get("payload", []):
         said = item.get("conversational")
         if said:
-            metadata = {k: v.get("stringValue", "") for k, v in (event.get("metadata") or {}).items()}
+            metadata = {
+                k: _decode(v.get("stringValue", "")) for k, v in (event.get("metadata") or {}).items()
+            }
             return _Event(event["eventTimestamp"], said["role"], said["content"]["text"], metadata)
     return None
 
 
 def agentcore_client(region: str) -> Any:
+    """Fails fast: botocore's defaults (60 s timeouts, retries) once held a deployed turn for 300 s."""
     import boto3
+    from botocore.config import Config
 
-    return boto3.client("bedrock-agentcore", region_name=region)
+    config = Config(connect_timeout=5, read_timeout=10, retries={"mode": "standard", "total_max_attempts": 3})
+    return boto3.client("bedrock-agentcore", region_name=region, config=config)
 
 
 def get_memory() -> ChatMemory:
