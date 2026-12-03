@@ -1,6 +1,6 @@
 # Intent: XBRL figures layer
 
-Author: Saber-Hosseinzade. Status: accepted 2026-12-03. Date: 2026-12-03.
+Author: Saber-Hosseinzade. Status: done 2026-12-03 (PR #31; deployed, eval-xbrl completion 1.000). Date: 2026-12-03.
 
 ## Problem
 
