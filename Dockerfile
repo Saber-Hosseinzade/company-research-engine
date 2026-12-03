@@ -13,7 +13,8 @@ WORKDIR /app
 COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --frozen --no-default-groups --no-install-project
 COPY src ./src
-RUN uv sync --frozen --no-default-groups
+# Readable by the non-root user whatever the build machine's file modes (a 600 file broke a deploy, 2026-12-03).
+RUN chmod -R a+rX /app/src && uv sync --frozen --no-default-groups
 
 RUN useradd --system --uid 10001 app
 USER app

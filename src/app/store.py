@@ -5,6 +5,7 @@ set (AgentCore spec R7). Both satisfy `Conn`, the part of the psycopg interface 
 Local-only tools that write in bulk (ingest, chunk, embed) use `connect_pg()`.
 """
 
+import threading
 from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -122,3 +123,40 @@ class DbSources:
             (accession,),
         ).fetchone()
         return None if row is None else FilingInfo(*row)
+
+
+# --- Stored filings for schema version 3 (XBRL spec R20, R22) ---
+
+
+@dataclass(frozen=True)
+class StoredFilings:
+    """Which companies and filings have their pages stored: read once per process."""
+
+    tickers: frozenset[str]
+    accessions: frozenset[str]
+
+
+_stored_lock = threading.Lock()
+_stored: StoredFilings | None = None
+
+
+def stored_filings(conn: Conn) -> StoredFilings:
+    """Read on first use (wakes the database if paused), then kept for the process."""
+    global _stored
+    with _stored_lock:
+        if _stored is None:
+            rows = conn.execute("SELECT ticker, accession FROM filings").fetchall()
+            _stored = StoredFilings(frozenset(r[0] for r in rows), frozenset(r[1] for r in rows))
+        return _stored
+
+
+def stored_if_loaded() -> StoredFilings | None:
+    """The stored filings if this process has read them already; never touches the database."""
+    return _stored
+
+
+def filing_pages(conn: Conn, accession: str) -> list[tuple[int, str]]:
+    rows = conn.execute(
+        "SELECT page_index, text FROM pages WHERE accession = %s ORDER BY page_index", (accession,)
+    ).fetchall()
+    return [(int(r[0]), str(r[1])) for r in rows]

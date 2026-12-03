@@ -49,7 +49,10 @@ Each of these changes the AWS account; run them only when you mean to.
      --secret-id company-research-engine/app --secret-string file:///path/to/app-secret.json
    ```
 
-   The JSON has two keys: `{"OPENROUTER_API_KEY": "...", "SUPABASE_DATABASE_URL": "postgresql://..."}`.
+   The JSON has three keys: `{"OPENROUTER_API_KEY": "...", "SUPABASE_DATABASE_URL": "postgresql://...",
+   "SEC_USER_AGENT": "company-research-engine <contact email>"}`. `SEC_USER_AGENT` is the name and contact
+   SEC requires on every request (schema version 3 reads SEC's XBRL data at question time); without it,
+   version 3 figure questions get error 503.
    You can also set it in the console (Secrets Manager → Retrieve secret value → Edit; remove the
    `placeholder` key). Until `OPENROUTER_API_KEY` is in the secret, the app reads it again on every
    request; once it is, each process keeps the value, so a later change (such as a new key) needs a

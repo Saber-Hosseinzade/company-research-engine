@@ -79,8 +79,9 @@ class ResearchStack(Stack):  # type: ignore[misc]  # aws_cdk is not analysed (py
         )
         assert cluster.secret is not None
 
-        # OPENROUTER_API_KEY and SUPABASE_DATABASE_URL. CloudFormation fills it with a random placeholder;
-        # the user sets the real JSON with the AWS CLI, so no secret is in CDK, synth output or Git (R12).
+        # OPENROUTER_API_KEY, SUPABASE_DATABASE_URL and SEC_USER_AGENT. CloudFormation fills it with a
+        # placeholder; the user sets the real JSON with the AWS CLI, so no secret is in CDK, synth output or
+        # Git (R12).
         app_secret = secretsmanager.Secret(
             self,
             "AppSecret",

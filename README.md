@@ -1,13 +1,17 @@
 # company-research-engine
 
 Given a listed company and a question, returns a research note in which every claim and figure cites a
-page of a public filing. Citations and arithmetic are checked in code, never by the model.
+public filing: a filing page for text, and the reported XBRL fact for figures. Citations and arithmetic are
+checked in code, never by the model.
 
 > **Status:** a single filings agent answers questions about NVDA, AMD, META, GOOG and AMZN from their
 > 10-K and 10-K/A filings since 2024, with citations checked in code. On a 50-question golden set it
 > accepted 0.850 and 0.900 of answerable questions locally over two runs, and 0.800 deployed on AgentCore
 > Runtime (Haiku 5.5). A chat mode (schema version 2: memory between messages, the company taken from the
-> message, progress streamed as server-sent events) is being added. The local API has no authentication
+> message, progress streamed as server-sent events) is deployed. Schema version 3 (figure questions for any
+> SEC filer from SEC's XBRL data) is deployed: on a 40-question set across 20+ companies (2026-12-03) every turn
+> completed and 39 of 40 got the expected outcome, at about $0.0003 and 4 s per new conversation. The local API
+> has no authentication
 > and binds to localhost only; the deployed agent takes IAM (SigV4) callers only.
 
 ## What it is not
@@ -48,6 +52,15 @@ The model is configuration: `MODEL_ID` in `.env.local` (only `MODEL_PROVIDER=ope
 the process; deployed, it is kept in AgentCore Memory for 30 days. Request, events and errors are in
 [docs/invoke-contract.md](docs/invoke-contract.md). Against the deployed agent, `make chat-smoke` runs a
 5-turn scripted conversation (follow-up, company switch, clarify).
+
+### Figures for any SEC filer (schema version 3)
+
+With `"schema_version": 3` the same chat call answers figure questions (revenue, net income, EPS, cash
+flow, assets, margins, free cash flow; a value, a change between periods or two companies compared) for any
+company in SEC's ticker list, from SEC's XBRL `companyfacts` data fetched at question time. Code picks the
+figure, period and filing and computes changes and ratios; the model only reads the question. Text questions
+still need the company's 10-K pages to be loaded (today the five above). `make eval-xbrl` runs the 40-item
+set in `golden/xbrl.jsonl`; `make chat-smoke-v3` runs a 5-turn conversation against the deployed agent.
 
 ## Deploy to AgentCore Runtime
 

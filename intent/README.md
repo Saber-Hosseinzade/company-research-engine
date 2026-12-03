@@ -25,8 +25,9 @@ intent/
 2. Claude asks the questions an analyst would: scope, users, constraints, what success looks like.
 3. Claude writes `intent.md` from `_template.md`, with `Status: draft`.
 4. Correct anything Claude misunderstood.
-5. Commit it on a branch `intent/<short-name>` and open a pull request.
-   **Merged = accepted** into design; **closed = rejected**. The Git history keeps author and dates.
+5. Commit it on the feature branch `feat/<short-name>`. The user accepting it in the session moves it
+   into design; the spec, plan and code follow on the same branch, and one PR merges the whole feature
+   when it is done and reviewed. The Git history keeps author and dates.
    When the work is finished, its `Status:` line becomes `done <date> (<PRs>)`.
 
 ## Design: spec
@@ -36,7 +37,7 @@ intent/
    `ai-design-standards`), and writes `spec.md` from `_spec-template.md`.
 3. Work through the **areas of concern** first: each names a rule that can't be met, a conflict, or an
    unmeasured risk, and who decides it.
-4. Commit on a branch `spec/<short-name>`. **Merged = accepted** into build.
+4. Commit on the same feature branch. The user accepting it starts the build.
 
 ## Build: plan, then code
 
@@ -54,7 +55,7 @@ Independent tasks can run in parallel sessions, each in its own worktree:
 ## Measure
 
 - Time from the first conversation to the committed `intent.md` (Git history).
-- Share of intents merged rather than closed.
+- Share of features merged rather than abandoned.
 - Edits to an `intent.md` after its `spec.md` was first committed: fewer means clearer intent.
 - Time from the `intent.md` commit to the `spec.md` commit.
 - Edits to a `spec.md` after build starts: requirements rework.

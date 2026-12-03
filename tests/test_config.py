@@ -116,3 +116,15 @@ def test_env_example_lists_every_new_deployment_setting() -> None:
     for name in ("APP_SECRET_ID", "DB_CLUSTER_ARN", "DB_SECRET_ARN", "DB_NAME", "SUPABASE_DATABASE_URL"):
         assert f"{name}=" in lines, name
         assert name.lower() in Settings.model_fields
+
+
+def test_xbrl_settings_are_listed() -> None:
+    """XBRL spec R23 and S2: the SEC contact comes from the app secret; every setting is in .env.example."""
+    from pathlib import Path
+
+    from app.config import SECRET_KEYS
+
+    assert "SEC_USER_AGENT" in SECRET_KEYS
+    example = Path(".env.example").read_text()
+    assert "\nSEC_USER_AGENT=\n" in example and "\nXBRL_CACHE_SECONDS=\n" in example
+    assert Settings(_env_file=None).xbrl_cache_seconds == 3600

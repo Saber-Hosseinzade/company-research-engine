@@ -9,7 +9,8 @@ Context for AI coding assistants.
 ## What this is
 
 company-research-engine: given a listed company and a question, returns a research note where every
-claim and figure cites a filing page; citations and arithmetic are checked in code, never by the model.
+claim and figure cites a filing (a page for text, the XBRL fact for figures); citations and arithmetic are
+checked in code, never by the model.
 Analysis only: no buy/sell/hold, ratings, lending decisions or investment advice. Public filings only
 (SEC EDGAR first). Status: v1 on AgentCore Runtime: the filings agent over 10-Ks answers single questions
 (schema version 1) and chats with memory over server-sent events (schema version 2; see docs/invoke-contract.md).
@@ -45,9 +46,9 @@ subscription with its own charges.
 ## Development lifecycle
 
 - **Plan:** non-trivial changes start as `intent/<date>-<name>/intent.md` (`/intent`, see
-  `intent/README.md`) and need a merged intent before design or code. Small fixes don't.
+  `intent/README.md`) and need an intent the user has accepted before design or code. Small fixes don't.
 - **Design:** an accepted intent becomes `spec.md` (`/spec`), applying the `security-policy` and
-  `ai-design-standards` skills. Build starts from a merged spec.
+  `ai-design-standards` skills. Build starts from a spec the user has accepted.
 - **Build:** sessions start in plan mode; the accepted plan is committed as `plan.md`, citing requirement
   IDs, and updated in the same commit when the code departs from it. Run the `verifier` subagent before
   reporting done.
@@ -62,7 +63,10 @@ subscription with its own charges.
 
 ## Working rules
 
-- One branch per change, merged to `main` by PR. Commit with a GitHub noreply address.
+- One branch per feature (`feat/<name>` from `main`): intent, spec, plan, code and review fixes all go on
+  it as separate commits. The user accepts the intent and spec in the session, not by merging them. One
+  PR merges the feature to `main`, opened only when the whole feature is done and verified; no PRs per
+  stage or milestone. Small fixes get their own short branch. Commit with a GitHub noreply address.
 - Don't skip pre-commit hooks with `--no-verify`; fix the finding.
 - Never push, deploy or destroy cloud resources without asking. Don't add features beyond the agreed
   step without asking.

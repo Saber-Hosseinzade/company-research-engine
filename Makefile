@@ -2,7 +2,7 @@
 
 PROFILE ?= folio-sandbox
 
-.PHONY: help sso-login sso-whoami install hooks test cov lint fmt typecheck check evals tests-unlock db-up db-down fetch m0-report pages golden-check ingest test-db chunk embed eval-retrieval eval-v0 serve up \
+.PHONY: help sso-login sso-whoami install hooks test cov lint fmt typecheck check evals tests-unlock db-up db-down fetch m0-report pages golden-check ingest test-db chunk embed eval-retrieval eval-v0 eval-xbrl chat-smoke-v3 serve up \
 	synth bootstrap deploy log-retention destroy destroy-logs invoke chat-smoke caller-check memory-check db-copy outputs golden-check-aurora
 
 help:  ## List the targets
@@ -125,6 +125,12 @@ invoke:  ## Ask the deployed agent one question (TICKER=NVDA Q="...")
 
 chat-smoke:  ## Run the scripted 5-turn chat against the deployed agent (V1 chat; about $0.01)
 	$(AWS_ENV) uv run python -m app.runtime_client --runtime-arn "$(call output,RuntimeArn)" --chat-smoke
+
+chat-smoke-v3:  ## Run the scripted 5-turn schema version 3 chat against the deployed agent (XBRL; about $0.01)
+	$(AWS_ENV) uv run python -m app.runtime_client --runtime-arn "$(call output,RuntimeArn)" --chat-smoke-v3
+
+eval-xbrl:  ## Score schema version 3 turns on golden/xbrl.jsonl (live SEC + model; ARGS="--ids x01" or "--runtime-arn <arn>")
+	uv run python -m app.eval_xbrl $(ARGS)
 
 CALLER_DENIED = bedrock-agentcore:StopRuntimeSession bedrock-agentcore:UpdateAgentRuntime rds-data:ExecuteStatement \
 	secretsmanager:GetSecretValue s3:ListAllMyBuckets iam:CreateRole
