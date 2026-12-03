@@ -9,7 +9,7 @@ checked in code, never by the model.
 > accepted 0.850 and 0.900 of answerable questions locally over two runs, and 0.800 deployed on AgentCore
 > Runtime (Haiku 5.5). A chat mode (schema version 2: memory between messages, the company taken from the
 > message, progress streamed as server-sent events) is deployed. Schema version 3 (figure questions for any
-> SEC filer from SEC's XBRL data) is deployed: on a 40-question set across 20+ companies (2026-12-03) every turn
+> SEC filer from SEC's XBRL data) is deployed (release v2): on a 40-question set across 20+ companies (2026-12-03) every turn
 > completed and 39 of 40 got the expected outcome, at about $0.0003 and 4 s per new conversation. The local API
 > has no authentication
 > and binds to localhost only; the deployed agent takes IAM (SigV4) callers only.
