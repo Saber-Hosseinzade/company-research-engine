@@ -43,8 +43,24 @@ Intent (64f2898) and spec (4a6aa69) are committed. This plan becomes `plan.md` i
   whole-word matches inside a title ("Disney" → "Walt Disney Co"; several → clarify); any single reporting
   currency when USD is absent (ASML reports in EUR: "EUR 7,571 million"); fiscal labels from the dates when
   SEC's facts carry no `fy`/`fp` (Mastercard).
-- **`app.memory` is unchanged:** the `ticker` metadata already holds any string; a test covers
-  "TSLA,AAPL".
+- **`app.memory` changed after the deploy (test-first fix, 655bbd3 + f2d9003):** AgentCore Memory accepts
+  metadata values matching `[a-zA-Z0-9\s._:/=+@-]*`, at most 256 characters, so "AAPL,MSFT" (R21) and any pending
+  question with ? ' , failed (ValidationException; the v2 pending question too). Such values are stored base64 with a
+  `b64:` prefix, cut on a character to fit, so a long pending question comes back shortened (~189 bytes); plain
+  values are unchanged. The bedrock-agentcore client now fails fast (5 s connect, 10 s read, 3 attempts in total)
+  after one deployed read hung 300 s. The bug-fix test's retry assertion read botocore's key wrongly
+  (`max_attempts`; botocore keeps `total_max_attempts`) and was corrected after unlocking.
+- **Files outside the plan:** `Dockerfile` (`chmod -R a+rX` on the source: two files with mode 600 made the first
+  deploy fail and roll back), `infra/README.md` (secret keys) and `infra/research_stack.py` (comment), and the
+  process rule commit 3d8a075 (CLAUDE.md, `intent/README.md`, intent and spec skills).
+- **Verifier fixes:** the advice filter runs on figure claims (R18); page citations on figure claims carry the
+  filing's index `url`; a test covers the R23 settings.
+- **Known limits, accepted for this phase (answer quality is not a gate):** a reported 3-month Q4 fact is not
+  used, Q4 is always computed from the year minus nine months (same value when both are reported); ratios and
+  free cash flow answer one period when asked for a change, and get no period-gap note in a comparison; when one
+  of two compared companies has no XBRL figures, the text names both; `SEC_USER_AGENT` is read once per process
+  (a secret change needs a redeploy, as for the OpenRouter key); a text question checks the stored companies in
+  the database and can wait for a paused Aurora (one 503 after 63.5 s on the first deployed smoke).
 
 ## Files that change
 

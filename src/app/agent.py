@@ -483,16 +483,23 @@ class Agent:
                     missing = missing or exc.text
                 except SecNotFound:
                     missing = missing or NO_XBRL_TEXT.format(name=names)
+            # The templates are fixed, but they carry SEC's company titles (untrusted): the advice filter
+            # still runs on every claim (R18, A12).
+            kept = [c for c in claims if not contains_advice(c.text)]
+            dropped = len(claims) - len(kept)
+            claims = kept
             log.info(
-                "figures tickers=%s metrics=%s claims=%d missing=%s",
+                "figures tickers=%s metrics=%s claims=%d dropped=%d missing=%s",
                 ",".join(tickers),
                 ",".join(plan.metrics),
                 len(claims),
+                dropped,
                 bool(missing),
             )
             if not claims:
-                yield {"type": "summary", "text": missing}
-                yield from finish("not_found", tickers, question, missing)
+                text = missing or NOT_FOUND_TEXT
+                yield {"type": "summary", "text": text}
+                yield from finish("not_found", tickers, question, text)
                 return
             for claim in claims:
                 yield {"type": "claim", "claim": claim.model_dump()}

@@ -297,11 +297,17 @@ Every citation has `kind`:
 SEC also holds an earlier, different value for that period ("first reported $528.0 million in the 10-K filed
 2019-02-08"). The value shown is the latest filed.
 
+### Cost
+
+Every version 3 turn makes one small model call to read the question (about $0.0003, measured 2026-12-03),
+including a clarify. A figure answer makes no other model call; a text answer adds the draft call as in version 2.
+
 ### Freshness
 
 SEC's data is read at question time and kept up to 1 hour per company in each runtime session, so a filing
 published in the last hour may not show yet. An earnings press release (8-K) carries no XBRL figures; the
-figures arrive with the 10-Q or 10-K, often days later.
+figures arrive with the 10-Q or 10-K, often days later. A company that reorganised under a new holding company
+(for example XOM, 2026) may have no annual figures under its new CIK yet: that is `not_found`.
 
 ### Errors
 

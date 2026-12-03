@@ -601,7 +601,12 @@ class Figures:
             return claim
         page, line = found
         citation = PageCitation(
-            accession=fact.accn, page=page, excerpt=line, form=fact.form, filing_date=fact.filed
+            accession=fact.accn,
+            page=page,
+            excerpt=line,
+            form=fact.form,
+            filing_date=fact.filed,
+            url=filing_index_url(cik, fact.accn),
         )
         return claim.model_copy(update={"citations": [*claim.citations, citation]})
 

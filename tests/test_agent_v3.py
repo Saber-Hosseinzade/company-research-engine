@@ -206,9 +206,19 @@ def test_logs_carry_no_text(caplog: pytest.LogCaptureFixture) -> None:
     a, _ = make([plan(companies=["Acme"], metrics=["revenue"], periods=[{"fiscal_year": 2025}])])
     turn(a, "Acme revenue in 2025, secret words?", InMemoryChatMemory())
     assert "secret" not in caplog.text and "Acme Corp" not in caplog.text
-    assert "figures tickers=ACME metrics=revenue claims=1" in caplog.text
+    assert "figures tickers=ACME metrics=revenue claims=1 dropped=0" in caplog.text
 
 
 def test_unknown_metric_fails_plan_validation() -> None:
     with pytest.raises(ValueError, match="unknown metrics"):
         plan(metrics=["ebitda"])
+
+
+def test_advice_filter_runs_on_figure_claims() -> None:
+    """R18: an SEC title is untrusted; a claim with advice wording is dropped, as on the text path."""
+    advice = Registry([TickerRow(cik_str=1, ticker="ACME", title="Acme Corp You Should Buy")])
+    a, _ = make([plan(companies=["ACME"], metrics=["revenue"], periods=[{"fiscal_year": 2025}])])
+    a.registry = lambda: advice
+    events = turn(a, "ACME revenue 2025?", InMemoryChatMemory())
+    assert "claim" not in types(events)
+    assert events[-1]["status"] == "not_found"
