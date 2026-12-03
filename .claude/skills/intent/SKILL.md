@@ -19,5 +19,6 @@ Turn the user's description into a short, committed `intent.md`. No design, no c
    `Status: draft`, and the user as author. Keep it under one page. Use the user's words; don't invent
    numbers.
 4. **Review.** Show the file and ask the user to correct anything misunderstood. Revise until they agree.
-5. **Commit** on a new branch `intent/short-name` from `main`, message `Intent: short name`. Don't push;
-   tell the user that opening a PR and merging it accepts the intent into design, and closing it rejects it.
+5. **Commit** on the feature branch (create `feat/short-name` from `main` if not already on one), message
+   `Intent: short name`. Don't push or open a PR: the spec, plan and code follow on the same branch, and
+   one PR merges the whole feature when it is done. The user's agreement in step 4 accepts the intent.
