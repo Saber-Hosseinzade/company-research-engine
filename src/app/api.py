@@ -5,7 +5,7 @@
 - `GET /filings/<accession>/pages/<n>` shows a stored page as escaped text with the excerpt marked (R14).
 - `POST /invocations` is the AgentCore Runtime entry point: the same body, handler and errors (R3 of the
   AgentCore spec). `GET /ping` is the health check in AgentCore's format (R4).
-- `GET /` serves the static question page.
+- `GET /` serves the static question page; `GET /chat` a local chat page (schema versions 2 and 3).
 
 Responses and logs never carry model output in an error, and logs carry no question or filing text (R17).
 Nothing identifying the user is sent to OpenRouter (spec concern 6).
@@ -164,6 +164,12 @@ def ping() -> dict[str, str]:
 @app.get("/")
 def index() -> FileResponse:
     return FileResponse(STATIC / "index.html", media_type="text/html")
+
+
+@app.get("/chat")
+def chat_page() -> FileResponse:
+    """A local chat page for trying schema versions 2 and 3 through `/invocations` (no portfolio app)."""
+    return FileResponse(STATIC / "chat.html", media_type="text/html")
 
 
 @app.post("/research")

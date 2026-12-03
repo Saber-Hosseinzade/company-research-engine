@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Filings chat (local)</title>
+<style>
+  :root { --fg: #1c1c1a; --muted: #6b6b66; --line: #e2e2dd; --bg: #fff; --soft: #f6f6f4; --accent: #2f5fb3;
+          --you: #eef3fb; --warn: #8a5a00; --err: #a32020; }
+  @media (prefers-color-scheme: dark) {
+    :root { --fg: #e8e8e4; --muted: #a0a09a; --line: #34342f; --bg: #161614; --soft: #1f1f1c; --accent: #7ea6ef;
+            --you: #1d2636; --warn: #e0b45a; --err: #ef8a8a; }
+  }
+  * { box-sizing: border-box; }
+  body { font: 15px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg);
+         margin: 0 auto; max-width: 52rem; padding: 1rem 1rem 9rem; }
+  header { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: baseline; justify-content: space-between; }
+  h1 { font-size: 1.2rem; margin: 0; }
+  .muted { color: var(--muted); font-size: .85rem; }
+  .bar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; font-size: .85rem; }
+  select, input, button { font: inherit; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: 6px;
+                          background: var(--bg); color: var(--fg); }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; border: 0; padding: .45rem 1.1rem; }
+  button:disabled { opacity: .55; cursor: wait; }
+  #log { margin-top: 1rem; display: grid; gap: .75rem; }
+  .turn { display: grid; gap: .4rem; }
+  .you { background: var(--you); padding: .5rem .75rem; border-radius: 8px; justify-self: end; max-width: 85%;
+         white-space: pre-wrap; overflow-wrap: anywhere; }
+  .agent { border-left: 3px solid var(--line); padding: .1rem 0 .1rem .75rem; overflow-wrap: anywhere; }
+  .status { color: var(--muted); font-size: .85rem; }
+  .summary { margin: .2rem 0; }
+  .clarify { color: var(--warn); }
+  .claim { margin: .5rem 0; }
+  .cites, .figs { margin: .2rem 0 0; padding-left: 1.1rem; font-size: .85rem; color: var(--muted); }
+  .cites a { color: var(--accent); }
+  .excerpt { font-style: italic; }
+  .done { font-size: .78rem; color: var(--muted); margin-top: .3rem; }
+  .error { color: var(--err); }
+  .examples { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .6rem; }
+  .examples button { font-size: .8rem; padding: .25rem .55rem; color: var(--muted); }
+  form { position: fixed; left: 0; right: 0; bottom: 0; background: var(--bg); border-top: 1px solid var(--line);
+         padding: .75rem max(1rem, calc((100vw - 52rem) / 2 + 1rem)) calc(.75rem + env(safe-area-inset-bottom, 0px)); }
+  .row { display: flex; gap: .5rem; }
+  .row input { flex: 1; min-width: 0; }
+  details { font-size: .8rem; color: var(--muted); }
+  details pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20rem; overflow: auto;
+                background: var(--soft); padding: .5rem; border-radius: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Filings chat <span class="muted">(local, for experimenting)</span></h1>
+    <div class="muted">Talks to this app's <code>/invocations</code>. Figures for any SEC filer (schema 3);
+      text questions for companies whose 10-Ks are loaded.</div>
+  </div>
+  <div class="bar">
+    <label>Schema
+      <select id="version">
+        <option value="3" selected>3 (any SEC filer)</option>
+        <option value="2">2 (the 5 companies)</option>
+      </select>
+    </label>
+    <button id="new" type="button">New conversation</button>
+  </div>
+</header>
+<div class="muted" id="cid"></div>
+<div class="examples" id="examples"></div>
+<div id="log"></div>
+
+<form id="ask">
+  <div class="row">
+    <input id="message" maxlength="1000" autocomplete="off" placeholder="Ask about a company, e.g. Apple revenue in fiscal 2025" required>
+    <button class="primary" id="send">Send</button>
+  </div>
+  <div class="muted" style="margin-top:.35rem">Analysis of public filings, not investment advice. Each answer
+    costs a little model spend (about $0.0003 for a figure question).</div>
+</form>
+
+<script>
+"use strict";
+const EXAMPLES = [
+  "What was Apple's revenue in fiscal 2025?",
+  "And the year before?",
+  "Compare Visa and Mastercard net income for 2025",
+  "Microsoft free cash flow in fiscal 2025",
+  "Coca-Cola net margin in 2025",
+  "How did NVIDIA revenue grow from fiscal 2025 to 2026?",
+  "What are AMD's main risk factors?",
+  "What are Tesla's main risk factors?",
+  "SPY revenue?",
+];
+const $ = (id) => document.getElementById(id);
+let conversation = "";
+let busy = false;
+
+function newConversation() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  conversation = "chat-" + Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  $("log").replaceChildren();
+  $("cid").textContent = "Conversation " + conversation.slice(0, 13) + "…  (memory: last 3 turns)";
+}
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
+}
+
+// Links only to SEC or to this app's stored filing pages (contract: allow only https://www.sec.gov/).
+function link(href, text) {
+  const ok = typeof href === "string" && (href.startsWith("https://www.sec.gov/") || href.startsWith("/filings/"));
+  if (!ok) return el("span", "", text);
+  const a = el("a", "", text);
+  a.href = href;
+  a.target = "_blank";
+  a.rel = "noopener noreferrer";
+  return a;
+}
+
+function citation(c) {
+  const li = el("li");
+  if (c.kind === "xbrl") {
+    const when = (c.period_start ? c.period_start + " to " : "as of ") + c.period_end;
+    li.append(`${c.form} filed ${c.filing_date} · XBRL ${c.concept} · ${when} · `, link(c.url, "filing on SEC"));
+  } else {
+    const local = `/filings/${encodeURIComponent(c.accession)}/pages/${encodeURIComponent(c.page)}` +
+      `?excerpt=${encodeURIComponent(c.excerpt || "")}`;
+    li.append(`${c.form || "filing"} filed ${c.filing_date || "?"} · `, link(local, "p. " + c.page));
+    if (c.url) li.append(" · ", link(c.url, "on SEC"));
+    if (c.excerpt) li.append(el("div", "excerpt", "“" + c.excerpt + "”"));
+  }
+  return li;
+}
+
+function claim(c) {
+  const box = el("div", "claim");
+  box.append(el("div", "", c.text));
+  const figs = (c.figures || []).filter((f) => f.computed || f.note);
+  if (figs.length) {
+    const ul = el("ul", "figs");
+    for (const f of figs) {
+      const bits = [f.value];
+      if (f.computed) bits.push("computed: " + f.computed);
+      if (f.note) bits.push(f.note);
+      ul.append(el("li", "", bits.join(" · ")));
+    }
+    box.append(ul);
+  }
+  const ul = el("ul", "cites");
+  for (const c2 of c.citations || []) ul.append(citation(c2));
+  box.append(ul);
+  return box;
+}
+
+function render(agent, status, event, raw) {
+  raw.push(event);
+  switch (event.type) {
+    case "status":
+      status.textContent = "… " + event.text;
+      break;
+    case "summary":
+      agent.append(el("p", "summary", event.text));
+      break;
+    case "clarify":
+      agent.append(el("p", "clarify", event.text));
+      break;
+    case "claim":
+      agent.append(claim(event.claim));
+      break;
+    case "error":
+      agent.append(el("p", "error", `Error ${event.code}: ${event.message}`));
+      break;
+    case "done": {
+      status.remove();
+      const run = event.run || {};
+      const who = (event.tickers || (event.ticker ? [event.ticker] : [])).join(", ") || "-";
+      const cost = typeof run.cost === "number" ? " · $" + run.cost.toFixed(4) : "";
+      const secs = typeof run.seconds === "number" ? " · " + run.seconds + " s" : "";
+      agent.append(el("div", "done", `${event.status} · ${who}${cost}${secs}`));
+      if (event.disclaimer) agent.append(el("div", "done", event.disclaimer));  // contract: show with every answer
+      break;
+    }
+  }
+}
+
+async function send(message) {
+  if (busy || !message.trim()) return;
+  busy = true;
+  $("send").disabled = true;
+  const turn = el("div", "turn");
+  turn.append(el("div", "you", message));
+  const agent = el("div", "agent");
+  const status = el("div", "status", "… sending");
+  agent.append(status);
+  turn.append(agent);
+  $("log").append(turn);
+  turn.scrollIntoView({ block: "end" });
+  const raw = [];
+  try {
+    const response = await fetch("/invocations", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "text/event-stream" },
+      body: JSON.stringify({ schema_version: Number($("version").value), conversation_id: conversation, message }),
+    });
+    if (!response.ok) {
+      const body = await response.text();
+      throw new Error(`HTTP ${response.status}: ${body.slice(0, 300)}`);
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let cut;
+      while ((cut = buffer.indexOf("\n\n")) >= 0) {
+        const chunk = buffer.slice(0, cut);
+        buffer = buffer.slice(cut + 2);
+        for (const line of chunk.split("\n")) {
+          if (!line.startsWith("data:")) continue;
+          let event;
+          try {
+            event = JSON.parse(line.slice(5));
+          } catch {
+            raw.push({ unreadable: line.slice(0, 500) });  // keep going; the line is in the raw events
+            continue;
+          }
+          render(agent, status, event, raw);
+        }
+        turn.scrollIntoView({ block: "end" });
+      }
+    }
+  } catch (err) {
+    status.remove();
+    agent.append(el("p", "error", String(err.message || err)));
+  } finally {
+    const details = el("details");
+    details.append(el("summary", "", "raw events"), el("pre", "", raw.map((e) => JSON.stringify(e)).join("\n")));
+    agent.append(details);
+    busy = false;
+    $("send").disabled = false;
+    $("message").focus();
+  }
+}
+
+$("ask").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const message = $("message").value;
+  $("message").value = "";
+  send(message);
+});
+$("new").addEventListener("click", newConversation);
+$("version").addEventListener("change", newConversation);  // don't mix versions in one conversation
+for (const text of EXAMPLES) {
+  const b = el("button", "", text);
+  b.type = "button";
+  b.addEventListener("click", () => send(text));
+  $("examples").append(b);
+}
+newConversation();
+$("message").focus();
+</script>
+</body>
+</html>
