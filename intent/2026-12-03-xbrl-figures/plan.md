@@ -61,7 +61,9 @@ Intent (64f2898) and spec (4a6aa69) are committed. This plan becomes `plan.md` i
   change for each, a ratio's change gives both periods; a failed daily registry refresh keeps the registry held
   (retry in 10 min); a requested metric SEC lacks is said in a summary next to the answered ones; the ingested
   CIKs live in `app.edgar.CIKS` next to `TICKERS`.
-- **Known limits, accepted for this phase (answer quality is not a gate):** ratios and free cash flow get no
+- **Known limits, accepted for this phase (answer quality is not a gate):** a page citation matches a label
+  word and the value on one line, not the period column, and the words are substrings ("cash" also matches "cash
+  dividends"), so another line item printing the same number can still be cited; ratios and free cash flow get no
   period-gap note in a comparison; when one of two compared companies has no XBRL figures, the text names both; `SEC_USER_AGENT` is read once per process
   (a secret change needs a redeploy, as for the OpenRouter key); a text question checks the stored companies in
   the database and can wait for a paused Aurora (one 503 after 63.5 s on the first deployed smoke).

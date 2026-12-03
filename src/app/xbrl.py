@@ -656,8 +656,9 @@ def find_on_pages(
     value: Decimal, kind: Kind, pages: Sequence[tuple[int, str]], words: Sequence[str] | None = None
 ) -> tuple[int, str] | None:
     """The first page and line printing the value (whole number match) next to one of the metric's words, or
-    None (R20). The figures path always passes the words, so the same number on another line item's line does
-    not count (PR #31 review); without words the match is by value only."""
+    None (R20). The figures path always passes the metric's words; a metric missing from WORDS passes `()`,
+    which matches nothing, so it gets no page citation. `None` matches by value only. A label word on the line
+    keeps another line item's same number out, but not another period's column (PR #31 review)."""
     for form in printed_forms(value, kind):
         for page, text in pages:
             for line in text.splitlines():
