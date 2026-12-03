@@ -48,6 +48,11 @@
     "DISABLE_ERROR_REPORTING": "1"
   },
 
+  // The app from `make up` (compose.yaml binds 127.0.0.1:8000): VS Code forwards it, so
+  // http://localhost:8000/chat opens on the host. Forwarding stays on this machine only.
+  "forwardPorts": [8000],
+  "portsAttributes": { "8000": { "label": "app (make up): /chat", "onAutoForward": "notify" } },
+
   // Virtualenv outside the bind-mounted workspace, so a host .venv can't collide with it.
   "postCreateCommand": "bash .devcontainer/post-create.sh",
   "remoteEnv": {
