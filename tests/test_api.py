@@ -434,3 +434,12 @@ def test_ingested_ciks_match_the_ingested_tickers() -> None:
 
     assert set(CIKS) == set(TICKERS)
     assert api.INGESTED_CIKS == frozenset(CIKS.values())
+
+
+def test_chat_page_is_served(client: TestClient) -> None:
+    response = client.get("/chat")
+    assert response.status_code == 200 and response.headers["content-type"].startswith("text/html")
+    page = response.text
+    assert "/invocations" in page and "schema_version" in page
+    assert "https://www.sec.gov/" in page  # links are limited to SEC and this app's pages
+    assert "innerHTML" not in page  # every string is set as text

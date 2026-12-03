@@ -37,7 +37,9 @@ make fetch ingest chunk embed  # download filings, load pages, build and embed c
 make up                      # build and start the app: http://127.0.0.1:8000
 ```
 
-The page at `/` takes a company and a question and shows the note; each citation opens the stored filing
+`/chat` is a local chat page for trying the agent (schema version 3 by default: figures for any SEC filer,
+follow-ups, comparisons; schema version 2 selectable), with progress lines, citations and the raw events. The
+page at `/` takes a company and a question and shows the note; each citation opens the stored filing
 page with the quoted text highlighted and a link to the original on EDGAR. The API is
 `POST /research {"ticker": "NVDA", "question": "..."}`, which returns the note as JSON (`POST /invocations`
 is the same call under the name AgentCore Runtime uses). `make serve` runs the same app outside Docker
