@@ -28,7 +28,9 @@ IFRS = Company(3, "IFRS", "Foreign Co", ("IFRS",))
 CLOSE = Company(4, "CLSE", "Close Co", ("CLSE",))
 
 
-def fact(start: str | None, end: str, val: float, accn: str, fy: int, fp: str, form: str, filed: str) -> dict:
+def fact(
+    start: str | None, end: str, val: float, accn: str, fy: int, fp: str, form: str, filed: str
+) -> dict[str, Any]:
     row: dict[str, Any] = {
         "end": end,
         "val": val,
